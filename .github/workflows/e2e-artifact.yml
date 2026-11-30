@@ -2,6 +2,8 @@ name: TEMP e2e artifact
 on:
   push:
     branches: [release/v0.3.0]
+permissions:
+  contents: write
 jobs:
   artifact:
     runs-on: ubuntu-latest
@@ -12,11 +14,11 @@ jobs:
           node-version: 22
       - run: npm install
       - run: npm run build
-      - run: curl -sSL -o scnet.int8.onnx https://huggingface.co/audiojs/scnet/resolve/e71bcdb42bce1d62b7fae25ba90fcbcf90f73f46/scnet.int8.onnx && sha256sum scnet.int8.onnx
-      - run: du -sh dist && ls -la dist dist/assets
-      - uses: actions/upload-artifact@v4
-        with:
-          name: e2e
-          path: |
-            dist
-            scnet.int8.onnx
+      - run: curl -sSL -o dist/scnet.int8.onnx https://huggingface.co/audiojs/scnet/resolve/e71bcdb42bce1d62b7fae25ba90fcbcf90f73f46/scnet.int8.onnx && sha256sum dist/scnet.int8.onnx
+      - name: Publish build to temp branch
+        run: |
+          cd dist
+          git init -q -b e2e-build
+          git config user.name ci && git config user.email ci@example.com
+          git add -A && git commit -qm "e2e build ${GITHUB_SHA}"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" e2e-build
