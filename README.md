@@ -9,7 +9,7 @@ AUDIOX is a cross-platform audio and video workspace with one shared React + Typ
 - Windows: Tauri 2 desktop application, packaged as an NSIS `.exe`.
 - macOS: Tauri 2 desktop application, packaged as a `.dmg`.
 
-## Current implementation (v0.3.0)
+## Current implementation (v0.3.1)
 - **Converter:** local FFmpeg.wasm conversion, multi-file queue with pause/resume/cancel, quick profiles, explicit MP3 (LAME) and WAV (PCM 16-bit) encoders, codec diagnostics.
 - **Video framing:** optional aspect ratio (16:9, 9:16, 1:1, 4:5, 4:3, 3:4), blurred-background/crop/letterbox fit and rotation. The default is *Original*, so plain conversions keep the source framing.
 - **Downloader:** direct authorized media links (subject to the origin's CORS), provider/stream recognition, original saved to the Library, then converted or separated.
@@ -22,7 +22,9 @@ AUDIOX is a cross-platform audio and video workspace with one shared React + Typ
 
 ## AI stems: limits and licensing
 
-Audio never leaves the device: both engines run locally, and the only network request is the one-time model download. Separation runs in the foreground; on iPhone keep AUDIOX open with the screen on (a Wake Lock is requested where supported). The browser engine accepts up to 5 minutes per track on iPhone, 8 on Android and 20 on desktop, to stay within memory. Processing time depends on the device; *Fast* quality halves the segment overlap for roughly half the time.
+Audio never leaves the device: both engines run locally, and the only network request is the one-time model download. Separation runs in the foreground; on iPhone keep AUDIOX open with the screen on (a Wake Lock is requested where supported). The browser engine accepts up to 5 minutes per track on iPhone, 8 on Android and 20 on desktop, to stay within memory. Processing time depends on the device. Three quality levels trade overlap for speed: *Turbo* (segments overlap by a quarter), *Fast* (default, half) and *Maximum* (three quarters, the model's reference).
+
+Speed-ups: WebGPU is used wherever the browser offers it, including Safari on iOS 26, with an automatic fallback to WebAssembly that is remembered for the device. WebAssembly runs on up to four CPU threads when the page is cross-origin isolated. GitHub Pages cannot send the COOP/COEP headers, so the service worker (`src/sw.ts`) adds them; the first visit reloads once when it takes control (never while a task is running). Firebase Hosting sends the headers directly (`firebase.json`).
 
 SCNet's code and weights are MIT-licensed by their author, but the checkpoint was trained on MUSDB18-HQ, whose audio is licensed for educational use. Whether that restriction carries over to the weights is unsettled, so confirm the rights before any commercial use of AUDIOX Stems. See [docs/STEMS-MODEL-RESEARCH.md](docs/STEMS-MODEL-RESEARCH.md).
 
