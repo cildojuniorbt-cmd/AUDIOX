@@ -74,9 +74,16 @@ async function separateWithStemd(file: File, format: StemFormat, onProgress: Ste
   onProgress(0, 'Preparando áudio para o Stemd…')
   const pcm = await decodeAudioToPcm(file, p => onProgress(p * 0.1, 'Preparando áudio para o Stemd…'))
   if (signal?.aborted) throw abortError()
-  const stems = await separateWithLocalEngine(pcm, file.name, format, (p, stage) => {
-    onProgress(0.1 + p * 0.9, stage === 'separating' ? 'Stemd separando a faixa…' : `Stemd: ${stage}`)
+  const stemdStages: Record<string, string> = { queued: 'Stemd: na fila…', separating: 'Stemd separando a faixa…', encoding: 'Stemd gerando os arquivos…', done: 'Stemd: recebendo as faixas…' }
+  const raw = await separateWithLocalEngine(pcm, file.name, format, (p, stage) => {
+    onProgress(0.1 + p * 0.85, stemdStages[stage] || `Stemd: ${stage}`)
   }, signal)
+  const base = safeBaseName(file.name)
+  const stems = raw.map(stem => {
+    const label = STEM_LABELS[stem.name] || stem.name
+    return { name: stem.name, file: new File([stem.file], `${base} - ${label}.${format}`, { type: stem.file.type, lastModified: Date.now() }) }
+  })
+  onProgress(1, 'Concluído')
   return { engine: 'stemd', detail: `Stemd · ${health.model || health.model_id} · ${health.device || 'dispositivo local'}`, stems }
 }
 
@@ -98,6 +105,13 @@ async function separateInBrowser(file: File, format: StemFormat, speed: StemSpee
   const worker = new Worker(new URL('./stems.worker.ts', import.meta.url), { type: 'module', name: 'audiox-stems' })
   let usedDevice: StemsWorkerRequest['device'] = device
   let lastFraction = 0.1
+  let segmentsStartedAt = 0
+  const remaining = (chunk: number, total: number) => {
+    if (chunk < 2 || !segmentsStartedAt) return ''
+    const perSegment = (performance.now() - segmentsStartedAt) / (chunk - 1)
+    const minutes = Math.ceil((perSegment * (total - chunk + 1)) / 60000)
+    return minutes <= 1 ? ' · menos de 1 min restante' : ` · cerca de ${minutes} min restantes`
+  }
   let wakeLock: { release: () => Promise<void> } | null = null
   try {
     wakeLock = await (navigator as Navigator & { wakeLock?: { request: (type: 'screen') => Promise<{ release: () => Promise<void> }> } }).wakeLock?.request('screen') ?? null
@@ -117,8 +131,9 @@ async function separateInBrowser(file: File, format: StemFormat, speed: StemSpee
           if (message.device) usedDevice = message.device
           onProgress(lastFraction, message.message)
         } else if (message.type === 'progress') {
-          lastFraction = 0.1 + 0.8 * (message.totalChunks > 0 ? message.chunk / message.totalChunks : 0)
-          onProgress(lastFraction, `Separando com IA · segmento ${message.chunk} de ${message.totalChunks}`)
+          if (message.chunk === 1) segmentsStartedAt = performance.now()
+          lastFraction = 0.1 + 0.8 * (message.totalChunks > 0 ? (message.chunk - 1) / message.totalChunks : 0)
+          onProgress(lastFraction, `Separando com IA · segmento ${message.chunk} de ${message.totalChunks}${remaining(message.chunk, message.totalChunks)}`)
         } else if (message.type === 'done') {
           resolve(message)
         } else if (message.type === 'error') {
