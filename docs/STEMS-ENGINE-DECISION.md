@@ -33,13 +33,17 @@ Usar ONNX Runtime Web em Web Worker. Preferir WebGPU somente após confirmar ada
 
 Ficam para uma etapa posterior à validação móvel. Avaliar runtimes nativos/sidecars adequados a cada sistema, sem presumir que CUDA do Windows seja reutilizável no macOS. CPU deve continuar sendo uma alternativa quando viável.
 
-### Protótipo técnico isolado
+### Implementação atual (v0.3.0)
 
-Existe um laboratório independente em `prototype/stems-browser/`. Ele testa SCNet INT8 com `@audio/neural-separate` e ONNX Runtime Web em Web Worker, usando WASM/CPU, com limite inicial de 8 segundos. As dependências ficam em um `package.json` próprio e não são adicionadas ao app principal. O protótipo não inclui nem hospeda pesos no repositório; o runtime obtém o modelo sob demanda e pode mantê-lo no cache do navegador. O objetivo é validar compatibilidade, responsividade, memória e qualidade em Safari iOS e Chrome Android. O teste não aprova o modelo para uso comercial e não habilita Stems na PWA pública.
+O laboratório isolado foi integrado ao app. A tela Stems e o Downloader agora separam de verdade, com dois motores:
 
-### Limite atual da implementação
+- **Navegador:** SCNet int8 via `@audio/neural-separate` 0.7.1 e ONNX Runtime Web 1.30 em Web Worker de módulo (`src/lib/stems.worker.ts`). WebGPU quando disponível fora do iOS, WebAssembly no restante, com fallback automático para WebAssembly se a GPU recusar o modelo. Os binários do ONNX Runtime são servidos pelo próprio AUDIOX em `/ort/` e ficam em cache para uso offline.
+- **Stemd:** serviço local separado em `127.0.0.1:8420` (`src/lib/stems.ts`), mantido para quem roda o motor no computador.
+- **Automático:** usa o Stemd quando ele responde e, caso contrário, o motor do navegador (`src/lib/stems-engine.ts`).
 
-A PWA atual ainda não executa separação por IA. `stems-capabilities.ts` apenas detecta recursos do navegador; isso não comprova que um modelo esteja instalado ou que seus operadores sejam executáveis. `stems.ts` atualmente conversa com um serviço externo local em `127.0.0.1:8420`, não com um Web Worker ONNX. A ação de separação na PWA deve permanecer desativada até que o runtime, modelo, persistência e testes estejam completos. FFmpeg.wasm faz conversão/decodificação, não separação por IA.
+O modelo só é baixado quando a pessoa toca em *Baixar e instalar*. O tamanho (12,9 MB), a licença e a observação sobre os dados de treinamento aparecem antes do download, que mostra progresso, verifica o SHA-256 e guarda o arquivo no Cache API (`audio-neural`). O modelo pode ser removido na mesma tela. Limites por faixa no navegador: 5 min no iPhone, 8 min no Android e 20 min no desktop. Cancelamento encerra o Worker imediatamente.
+
+**Pendências antes de uso comercial:** confirmar os direitos sobre os pesos treinados com MUSDB18-HQ (ver `STEMS-MODEL-RESEARCH.md`) e medir tempo e memória em iPhone e Android reais.
 
 ## Contrato comum do motor
 

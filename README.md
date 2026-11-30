@@ -9,31 +9,27 @@ AUDIOX is a cross-platform audio and video workspace with one shared React + Typ
 - Windows: Tauri 2 desktop application, packaged as an NSIS `.exe`.
 - macOS: Tauri 2 desktop application, packaged as a `.dmg`.
 
-## Current implementation
-- Local browser conversion powered by FFmpeg.wasm.
-- Multi-file queue with per-file progress, status and individual output downloads.
-- Audio extraction from video by selecting an audio output format.
-- Audio and video output format selectors.
-- Conversion logs and per-file error handling.
-- Tauri desktop shell and platform package workflows.
+## Current implementation (v0.3.0)
+- **Converter:** local FFmpeg.wasm conversion, multi-file queue with pause/resume/cancel, quick profiles, explicit MP3 (LAME) and WAV (PCM 16-bit) encoders, codec diagnostics.
+- **Video framing:** optional aspect ratio (16:9, 9:16, 1:1, 4:5, 4:3, 3:4), blurred-background/crop/letterbox fit and rotation. The default is *Original*, so plain conversions keep the source framing.
+- **Downloader:** direct authorized media links (subject to the origin's CORS), provider/stream recognition, original saved to the Library, then converted or separated.
+- **Stems:** separation into vocals, drums, bass and other, exported as WAV or MP3, previewed in place and saved to the Library. Two engines:
+  - **Browser (on-device):** SCNet int8 through `@audio/neural-separate` and ONNX Runtime Web in a module Web Worker. WebGPU where available (not on iOS), WebAssembly otherwise, with automatic fallback. The model (12.9 MB) is downloaded only when the user taps *Install*, verified by SHA-256 and cached for offline use; it can be removed from the Stems screen.
+  - **Stemd (desktop helper):** a separately running local engine on `127.0.0.1:8420`.
+  - **Automatic** (default) uses Stemd when it answers and the browser engine otherwise.
+- **Library:** IndexedDB storage with search, filters, preview, details, bulk delete and JSON backup/import.
+- **PWA and desktop:** installable PWA with update prompt; Tauri 2 shell packaged as NSIS `.exe` and `.dmg`.
 
-## AI stems roadmap
+## AI stems: limits and licensing
 
-AUDIOX Stems is being developed as a **local-first, mobile-first** feature. The intended first experience is the iPhone Safari/PWA, followed by Android Chrome/PWA. Windows and macOS native runtimes come after mobile validation.
+Audio never leaves the device: both engines run locally, and the only network request is the one-time model download. Separation runs in the foreground; on iPhone keep AUDIOX open with the screen on (a Wake Lock is requested where supported). The browser engine accepts up to 5 minutes per track on iPhone, 8 on Android and 20 on desktop, to stay within memory. Processing time depends on the device; *Fast* quality halves the segment overlap for roughly half the time.
 
-The first model target is four stems: vocals, drums, bass and other instruments, with WAV or MP3 export. The browser architecture under evaluation is ONNX Runtime Web in a Web Worker, using WebGPU only when the browser, device and model support it, with WASM CPU fallback. On iPhone Safari, plan for CPU/WASM and foreground processing; do not promise WebGPU acceleration or background execution.
+SCNet's code and weights are MIT-licensed by their author, but the checkpoint was trained on MUSDB18-HQ, whose audio is licensed for educational use. Whether that restriction carries over to the weights is unsettled, so confirm the rights before any commercial use of AUDIOX Stems. See [docs/STEMS-MODEL-RESEARCH.md](docs/STEMS-MODEL-RESEARCH.md).
 
-**Stems is not yet available in the public PWA.** The current desktop integration expects a separately running local engine at `127.0.0.1:8420`; it is not the planned browser worker. Browser capability detection is diagnostic only and does not prove that an AI model can run. The approved model/checkpoint, license and provenance review, worker inference pipeline, output persistence and device tests are still required. Do not enable the action until those gates pass.
-
-No audio may be uploaded to a remote service as a hidden fallback. Model downloads require explicit user action, a displayed size estimate, integrity verification and documented permission for commercial use and redistribution. Model code and weights must be reviewed separately.
-
-An isolated browser lab now lives in [`prototype/stems-browser`](prototype/stems-browser/README.md). It uses SCNet INT8 through ONNX Runtime Web in a Worker, limits the first test to 8 seconds, and does not change production dependencies or ship model weights. This is a technical spike only; SCNet's training-data rights remain unresolved for commercial use.
-
-See:
-- [Browser prototype lab](prototype/stems-browser/README.md)
+See also:
 - [Mobile-first implementation plan](docs/STEMS-MOBILE-FIRST-PLAN.md)
 - [Engine and license decision](docs/STEMS-ENGINE-DECISION.md)
-- [Worker contract](docs/STEMS-WORKER-CONTRACT.md)
+- [Stemd worker contract](docs/STEMS-WORKER-CONTRACT.md)
 - [Implementation roadmap](docs/STEMS-ROADMAP.md)
 
 ## Public web version

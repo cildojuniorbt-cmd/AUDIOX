@@ -49,7 +49,7 @@ export default defineConfig({
           options: { cacheName: 'audiox-ffmpeg-assets', expiration: { maxEntries: 4, maxAgeSeconds: 2592000 }, cacheableResponse: { statuses: [0, 200] } }
         }, {
           // ONNX Runtime Web binaries for the in-browser stems engine, kept for offline separation.
-          urlPattern: /\/ort\/.*\.(?:mjs|wasm)$/i,
+          urlPattern: /\/assets\/ort-wasm[^/]*\.wasm$/i,
           handler: 'CacheFirst',
           options: { cacheName: 'audiox-onnx-runtime', expiration: { maxEntries: 12, maxAgeSeconds: 2592000 }, cacheableResponse: { statuses: [0, 200] } }
         }]

@@ -1,0 +1,22 @@
+name: TEMP e2e artifact
+on:
+  push:
+    branches: [release/v0.3.0]
+jobs:
+  artifact:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install
+      - run: npm run build
+      - run: curl -sSL -o scnet.int8.onnx https://huggingface.co/audiojs/scnet/resolve/e71bcdb42bce1d62b7fae25ba90fcbcf90f73f46/scnet.int8.onnx && sha256sum scnet.int8.onnx
+      - run: du -sh dist && ls -la dist dist/assets
+      - uses: actions/upload-artifact@v4
+        with:
+          name: e2e
+          path: |
+            dist
+            scnet.int8.onnx

@@ -1,5 +1,7 @@
 # AUDIOX STEMS — plano de entrega mobile-first
 
+> **Status v0.3.0:** o motor no navegador está integrado. O modelo escolhido foi SCNet int8 (12,9 MB, pico de memória bem menor que o HT-Demucs de 166 MB), e não o HT-Demucs citado abaixo, cujos pesos o mantenedor declarou serem apenas para fins científicos. Detalhes em `STEMS-ENGINE-DECISION.md`. Os critérios de aceite mobile abaixo continuam valendo e precisam ser medidos em aparelhos reais.
+
 Data: 2026-11-23
 
 ## Ordem de prioridade aprovada e bloqueio de escopo

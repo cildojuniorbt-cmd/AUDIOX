@@ -95,7 +95,6 @@ async function separateInBrowser(file: File, format: StemFormat, speed: StemSpee
   }
 
   const device: StemsWorkerRequest['device'] = caps.webgpu && caps.platform !== 'ios' ? 'webgpu' : 'wasm'
-  const wasmPaths = new URL(`${import.meta.env.BASE_URL}ort/`, window.location.href).href
   const worker = new Worker(new URL('./stems.worker.ts', import.meta.url), { type: 'module', name: 'audiox-stems' })
   let usedDevice: StemsWorkerRequest['device'] = device
   let lastFraction = 0.1
@@ -131,7 +130,7 @@ async function separateInBrowser(file: File, format: StemFormat, speed: StemSpee
         reject(new Error(event.message || 'Não foi possível iniciar o motor de IA neste navegador.'))
       }
       onProgress(0.1, 'Carregando o modelo de IA…')
-      const request: StemsWorkerRequest = { type: 'run', left, right, sampleRate, device, step: speed === 'fast' ? 0.5 : 0.25, wasmPaths }
+      const request: StemsWorkerRequest = { type: 'run', left, right, sampleRate, device, step: speed === 'fast' ? 0.5 : 0.25 }
       worker.postMessage(request, [left.buffer, right.buffer])
     })
   } finally {

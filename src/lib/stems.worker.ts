@@ -7,7 +7,6 @@ export type StemsWorkerRequest = {
   sampleRate: number
   device: 'wasm' | 'webgpu'
   step: number
-  wasmPaths: string
 }
 
 export type StemsWorkerResponse =
@@ -32,7 +31,6 @@ scope.onmessage = async (event: MessageEvent<StemsWorkerRequest>) => {
       model: 'scnet',
       device,
       step: request.step,
-      wasmPaths: request.wasmPaths,
       progress: ({ chunk, totalChunks }) => post({ type: 'progress', chunk, totalChunks })
     }
   )
