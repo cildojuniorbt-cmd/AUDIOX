@@ -1,17 +1,23 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
+import { readFileSync } from 'node:fs'
 
-const appVersion = '0.2.14'
+const appVersion: string = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version
 const buildId = process.env.GITHUB_SHA?.slice(0, 7) || 'local'
+const base = process.env.VITE_BASE_PATH || '/'
 
 export default defineConfig({
   define: {
     __APP_VERSION__: JSON.stringify(appVersion),
     __APP_BUILD__: JSON.stringify(buildId)
   },
-  optimizeDeps: { exclude: ['@ffmpeg/ffmpeg', '@ffmpeg/util'] },
-  base: '/AUDIOX/',
+  optimizeDeps: { exclude: ['@ffmpeg/ffmpeg', '@ffmpeg/util', 'onnxruntime-web'] },
+  // ONNX Runtime Web uses modern syntax (top-level await); Safari 15+/Chrome 89+ support it.
+  build: { target: 'es2022' },
+  // The stems worker loads ONNX Runtime with dynamic imports, which need an ES module worker.
+  worker: { format: 'es' },
+  base,
   plugins: [
     react(),
     VitePWA({
@@ -36,10 +42,16 @@ export default defineConfig({
         cleanupOutdatedCaches: true,
         clientsClaim: true,
         globPatterns: ['**/*.{js,css,html,svg,woff2}'],
+        maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
         runtimeCaching: [{
-          urlPattern: /\/AUDIOX\/ffmpeg\/.*\.(?:js|wasm)$/i,
+          urlPattern: /\/ffmpeg\/.*\.(?:js|wasm)$/i,
           handler: 'CacheFirst',
           options: { cacheName: 'audiox-ffmpeg-assets', expiration: { maxEntries: 4, maxAgeSeconds: 2592000 }, cacheableResponse: { statuses: [0, 200] } }
+        }, {
+          // ONNX Runtime Web binaries for the in-browser stems engine, kept for offline separation.
+          urlPattern: /\/assets\/ort-wasm[^/]*\.wasm$/i,
+          handler: 'CacheFirst',
+          options: { cacheName: 'audiox-onnx-runtime', expiration: { maxEntries: 12, maxAgeSeconds: 2592000 }, cacheableResponse: { statuses: [0, 200] } }
         }]
       }
     })

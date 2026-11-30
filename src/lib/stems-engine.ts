@@ -1,0 +1,190 @@
+import { checkStemEngine, separateWithLocalEngine, type SeparatedStem, type StemEngineHealth, type StemFormat } from './stems'
+import { convertMedia, decodeAudioToFloat32, decodeAudioToPcm } from './ffmpeg'
+import { detectStemsCapabilities, type StemsPlatform } from './stems-capabilities'
+import type { StemsWorkerRequest, StemsWorkerResponse } from './stems.worker'
+
+/** auto: the Stemd desktop engine when it answers on this computer, otherwise the in-browser engine. */
+export type StemEngineChoice = 'auto' | 'stemd' | 'browser'
+/** fast: each sample heard in two overlapping segments (about half the time); quality: in four (the model's reference). */
+export type StemSpeed = 'fast' | 'quality'
+export type StemProgress = (fraction: number | null, stage: string) => void
+export type StemRunResult = { engine: 'stemd' | 'browser'; detail: string; stems: SeparatedStem[] }
+
+export const STEM_LABELS: Record<string, string> = { vocals: 'Vocais', drums: 'Bateria', bass: 'Baixo', other: 'Outros' }
+
+/** Longest track each platform is allowed to process in the browser, bounded by typical memory limits. */
+export function browserLimitSeconds(platform: StemsPlatform): number {
+  if (platform === 'ios') return 5 * 60
+  if (platform === 'android') return 8 * 60
+  return 20 * 60
+}
+
+export async function detectStemd(): Promise<StemEngineHealth | null> {
+  try {
+    return await checkStemEngine()
+  } catch {
+    return null
+  }
+}
+
+function safeBaseName(name: string) {
+  return name.replace(/\.[^.]+$/, '').replace(/[^\p{L}\p{N} _-]+/gu, '_').trim().slice(0, 64) || 'AUDIOX'
+}
+
+function encodeWav(channels: Float32Array[], sampleRate: number): Blob {
+  const channelCount = channels.length
+  const frameCount = channels[0]?.length ?? 0
+  if (!channelCount || !frameCount || channels.some(channel => channel.length !== frameCount)) {
+    throw new Error('O motor retornou canais vazios ou com tamanhos diferentes.')
+  }
+  const bytesPerSample = 2
+  const dataSize = frameCount * channelCount * bytesPerSample
+  const buffer = new ArrayBuffer(44 + dataSize)
+  const view = new DataView(buffer)
+  const write = (offset: number, value: string) => { for (let i = 0; i < value.length; i++) view.setUint8(offset + i, value.charCodeAt(i)) }
+  write(0, 'RIFF')
+  view.setUint32(4, 36 + dataSize, true)
+  write(8, 'WAVE')
+  write(12, 'fmt ')
+  view.setUint32(16, 16, true)
+  view.setUint16(20, 1, true)
+  view.setUint16(22, channelCount, true)
+  view.setUint32(24, sampleRate, true)
+  view.setUint32(28, sampleRate * channelCount * bytesPerSample, true)
+  view.setUint16(32, channelCount * bytesPerSample, true)
+  view.setUint16(34, 16, true)
+  write(36, 'data')
+  view.setUint32(40, dataSize, true)
+  const samples = new Int16Array(buffer, 44, frameCount * channelCount)
+  for (let frame = 0, k = 0; frame < frameCount; frame++) {
+    for (let channel = 0; channel < channelCount; channel++, k++) {
+      const sample = Math.max(-1, Math.min(1, channels[channel][frame]))
+      samples[k] = sample < 0 ? sample * 0x8000 : sample * 0x7fff
+    }
+  }
+  return new Blob([buffer], { type: 'audio/wav' })
+}
+
+function abortError() {
+  return new DOMException('Separação cancelada.', 'AbortError')
+}
+
+async function separateWithStemd(file: File, format: StemFormat, onProgress: StemProgress, signal?: AbortSignal): Promise<StemRunResult> {
+  const health = await checkStemEngine()
+  onProgress(0, 'Preparando áudio para o Stemd…')
+  const pcm = await decodeAudioToPcm(file, p => onProgress(p * 0.1, 'Preparando áudio para o Stemd…'))
+  if (signal?.aborted) throw abortError()
+  const stemdStages: Record<string, string> = { queued: 'Stemd: na fila…', separating: 'Stemd separando a faixa…', encoding: 'Stemd gerando os arquivos…', done: 'Stemd: recebendo as faixas…' }
+  const raw = await separateWithLocalEngine(pcm, file.name, format, (p, stage) => {
+    onProgress(0.1 + p * 0.85, stemdStages[stage] || `Stemd: ${stage}`)
+  }, signal)
+  const base = safeBaseName(file.name)
+  const stems = raw.map(stem => {
+    const label = STEM_LABELS[stem.name] || stem.name
+    return { name: stem.name, file: new File([stem.file], `${base} - ${label}.${format}`, { type: stem.file.type, lastModified: Date.now() }) }
+  })
+  onProgress(1, 'Concluído')
+  return { engine: 'stemd', detail: `Stemd · ${health.model || health.model_id} · ${health.device || 'dispositivo local'}`, stems }
+}
+
+async function separateInBrowser(file: File, format: StemFormat, speed: StemSpeed, onProgress: StemProgress, signal?: AbortSignal): Promise<StemRunResult> {
+  const caps = await detectStemsCapabilities()
+  if (!caps.wasm) throw new Error('Este navegador não oferece WebAssembly, necessário para separar no dispositivo.')
+  if (typeof Worker === 'undefined') throw new Error('Este navegador não oferece Web Workers, necessários para separar no dispositivo.')
+
+  onProgress(0, 'Preparando áudio…')
+  const { left, right, sampleRate } = await decodeAudioToFloat32(file, p => onProgress(p * 0.08, 'Preparando áudio…'))
+  if (signal?.aborted) throw abortError()
+  const seconds = left.length / sampleRate
+  const limit = browserLimitSeconds(caps.platform)
+  if (seconds > limit) {
+    throw new Error(`Esta faixa tem ${Math.ceil(seconds / 60)} min. Neste dispositivo, o motor do navegador aceita até ${limit / 60} min por vez para não esgotar a memória. Corte a faixa ou use o Stemd no computador.`)
+  }
+
+  const device: StemsWorkerRequest['device'] = caps.webgpu && caps.platform !== 'ios' ? 'webgpu' : 'wasm'
+  const worker = new Worker(new URL('./stems.worker.ts', import.meta.url), { type: 'module', name: 'audiox-stems' })
+  let usedDevice: StemsWorkerRequest['device'] = device
+  let lastFraction = 0.1
+  let segmentsStartedAt = 0
+  const remaining = (chunk: number, total: number) => {
+    if (chunk < 2 || !segmentsStartedAt) return ''
+    const perSegment = (performance.now() - segmentsStartedAt) / (chunk - 1)
+    const minutes = Math.ceil((perSegment * (total - chunk + 1)) / 60000)
+    return minutes <= 1 ? ' · menos de 1 min restante' : ` · cerca de ${minutes} min restantes`
+  }
+  let wakeLock: { release: () => Promise<void> } | null = null
+  try {
+    wakeLock = await (navigator as Navigator & { wakeLock?: { request: (type: 'screen') => Promise<{ release: () => Promise<void> }> } }).wakeLock?.request('screen') ?? null
+  } catch {
+    wakeLock = null
+  }
+
+  let result: Extract<StemsWorkerResponse, { type: 'done' }>
+  try {
+    result = await new Promise((resolve, reject) => {
+      const onAbort = () => reject(abortError())
+      if (signal?.aborted) return onAbort()
+      signal?.addEventListener('abort', onAbort, { once: true })
+      worker.onmessage = (event: MessageEvent<StemsWorkerResponse>) => {
+        const message = event.data
+        if (message.type === 'status') {
+          if (message.device) usedDevice = message.device
+          onProgress(lastFraction, message.message)
+        } else if (message.type === 'progress') {
+          if (message.chunk === 1) segmentsStartedAt = performance.now()
+          lastFraction = 0.1 + 0.8 * (message.totalChunks > 0 ? (message.chunk - 1) / message.totalChunks : 0)
+          onProgress(lastFraction, `Separando com IA · segmento ${message.chunk} de ${message.totalChunks}${remaining(message.chunk, message.totalChunks)}`)
+        } else if (message.type === 'done') {
+          resolve(message)
+        } else if (message.type === 'error') {
+          reject(new Error(message.message))
+        }
+      }
+      worker.onerror = event => {
+        event.preventDefault()
+        reject(new Error(event.message || 'Não foi possível iniciar o motor de IA neste navegador.'))
+      }
+      onProgress(0.1, 'Carregando o modelo de IA…')
+      const request: StemsWorkerRequest = { type: 'run', left, right, sampleRate, device, step: speed === 'fast' ? 0.5 : 0.25, partSeconds: caps.platform === 'desktop' ? 120 : 45 }
+      worker.postMessage(request, [left.buffer, right.buffer])
+    })
+  } finally {
+    worker.terminate()
+    void wakeLock?.release().catch(() => undefined)
+  }
+
+  const base = safeBaseName(file.name)
+  const stems: SeparatedStem[] = []
+  for (const [index, stem] of result.stems.entries()) {
+    if (signal?.aborted) throw abortError()
+    const label = STEM_LABELS[stem.name] || stem.name
+    onProgress(0.9 + 0.1 * (index / result.stems.length), `Gerando ${label} em ${format.toUpperCase()}…`)
+    const wav = encodeWav(stem.channels, result.sampleRate)
+    stem.channels.length = 0
+    let blob: Blob = wav
+    if (format === 'mp3') {
+      const converted = await convertMedia(new File([wav], `${base}-${stem.name}.wav`, { type: 'audio/wav' }), 'mp3', {
+        bitrate: '320', peakProtection: true, onProgress: () => undefined, onLog: () => undefined
+      })
+      blob = converted.blob
+    }
+    stems.push({ name: stem.name, file: new File([blob], `${base} - ${label}.${format}`, { type: format === 'mp3' ? 'audio/mpeg' : 'audio/wav', lastModified: Date.now() }) })
+  }
+  onProgress(1, 'Concluído')
+  const deviceLabel = result.device === 'webgpu' || usedDevice === 'webgpu' ? 'GPU (WebGPU)' : 'processador (WebAssembly)'
+  return { engine: 'browser', detail: `Navegador · SCNet · ${deviceLabel}`, stems }
+}
+
+/** Separates a local file into vocals, drums, bass and other. Audio never leaves the device. */
+export async function separateStems(
+  file: File,
+  options: { engine: StemEngineChoice; format: StemFormat; speed: StemSpeed; onProgress: StemProgress; signal?: AbortSignal }
+): Promise<StemRunResult> {
+  const { engine, format, speed, onProgress, signal } = options
+  if (engine === 'stemd') return separateWithStemd(file, format, onProgress, signal)
+  if (engine === 'auto') {
+    onProgress(null, 'Procurando o Stemd neste computador…')
+    if (await detectStemd()) return separateWithStemd(file, format, onProgress, signal)
+  }
+  return separateInBrowser(file, format, speed, onProgress, signal)
+}
