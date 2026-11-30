@@ -12,6 +12,13 @@ const CORE_BASE = `${import.meta.env.BASE_URL}ffmpeg/`
 
 const AUDIO_FORMATS = new Set(['mp3', 'wav', 'flac', 'm4a', 'aac', 'ogg', 'opus', 'wma', 'aiff', 'alac', 'ape', 'ac3', 'dts', 'amr', 'mp2'])
 const VIDEO_FORMATS = new Set(['mp4', 'mkv', 'mov', 'avi', 'webm', 'wmv', 'flv', 'mpeg', 'mpg', 'm4v', '3gp', 'ts', 'mts', 'm2ts', 'vob', 'ogv', 'mxf', 'asf', 'dv', 'gif'])
+// Containers whose default FFmpeg video encoder is H.264-compatible when reframing forces a re-encode.
+const H264_FORMATS = new Set(['mp4', 'mov', 'm4v', 'mkv', '3gp', 'ts', 'mts', 'm2ts', 'flv'])
+// Formats with strict frame-size rules (DV, MXF) are converted without reframing.
+const NO_REFRAME_FORMATS = new Set(['dv', 'mxf'])
+const FRAME_SIZES: Record<string, [number, number]> = { '16:9': [1920, 1080], '9:16': [1080, 1920], '1:1': [1080, 1080], '4:5': [1080, 1350], '4:3': [1440, 1080], '3:4': [1080, 1440] }
+export type VideoOptions = { aspect: string; fit: 'blur' | 'crop' | 'contain'; rotation: '0' | '90' | '180' | '270' }
+type ConversionOptions = { bitrate: string; peakProtection: boolean; videoOptions?: VideoOptions; onProgress: (value: number) => void; onLog: (message: string) => void }
 const MIME_TYPES: Record<string, string> = {
   mp3: 'audio/mpeg', wav: 'audio/wav', flac: 'audio/flac', m4a: 'audio/mp4',
   aac: 'audio/aac', ogg: 'audio/ogg', opus: 'audio/ogg', aiff: 'audio/aiff',
@@ -62,7 +69,7 @@ export async function getFFmpeg(onLog?: (message: string) => void, onProgress?: 
 async function runConversion(
   file: File,
   format: string,
-  options: { bitrate: string; peakProtection: boolean; videoOptions?: { aspect: string; fit: 'blur'|'crop'|'contain'; rotation: '0'|'90'|'180'|'270' }; onProgress: (value: number) => void; onLog: (message: string) => void }
+  options: ConversionOptions
 ) {
   if (!AUDIO_FORMATS.has(format) && !VIDEO_FORMATS.has(format)) {
     throw new Error('Formato de saída não reconhecido.')
@@ -95,22 +102,34 @@ async function runConversion(
         args.push('-c:a', 'pcm_s16le', '-f', 'wav')
       }
     }
-    if (VIDEO_FORMATS.has(format) && options.videoOptions) {
-      const { aspect, fit, rotation } = options.videoOptions
-      const dimensions: Record<string, [number, number]> = { '16:9':[1920,1080], '9:16':[1080,1920], '1:1':[1080,1080], '4:5':[1080,1350], '4:3':[1440,1080], '3:4':[1080,1440] }
-      const [width,height] = dimensions[aspect] || dimensions['16:9']
-      const rotate = rotation === '90' ? 'transpose=1' : rotation === '270' ? 'transpose=2' : rotation === '180' ? 'hflip,vflip' : ''
-      const scale = fit === 'crop' ? `scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height}` : fit === 'contain' ? `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=black` : ''
-      const prefix = rotate ? `${rotate},` : ''
-      if (fit === 'blur') {
-        const graph = `[0:v]${prefix}split[bg][fg];[bg]scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},boxblur=20:10[blurred];[fg]scale=${width}:${height}:force_original_aspect_ratio=decrease[sharp];[blurred][sharp]overlay=(W-w)/2:(H-h)/2[outv]`
-        args.push('-filter_complex', graph, '-map', '[outv]', '-map', '0:a?')
-      } else {
-        args.push('-vf', `${prefix}${scale}`)
+    if (VIDEO_FORMATS.has(format)) {
+      const reframe = options.videoOptions && !NO_REFRAME_FORMATS.has(format) && (options.videoOptions.aspect !== 'original' || options.videoOptions.rotation !== '0')
+      if (reframe && options.videoOptions) {
+        const { aspect, fit, rotation } = options.videoOptions
+        const rotate = rotation === '90' ? 'transpose=1' : rotation === '270' ? 'transpose=2' : rotation === '180' ? 'hflip,vflip' : ''
+        if (aspect === 'original') {
+          // Rotation only: keep the source framing and size.
+          args.push('-vf', rotate)
+        } else {
+          const [width, height] = FRAME_SIZES[aspect] || FRAME_SIZES['16:9']
+          const prefix = rotate ? `${rotate},` : ''
+          if (fit === 'blur') {
+            const graph = `[0:v]${prefix}split[bg][fg];[bg]scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},boxblur=20:10[blurred];[fg]scale=${width}:${height}:force_original_aspect_ratio=decrease[sharp];[blurred][sharp]overlay=(W-w)/2:(H-h)/2[outv]`
+            args.push('-filter_complex', graph, '-map', '[outv]')
+            if (format !== 'gif') args.push('-map', '0:a?')
+          } else {
+            const scale = fit === 'crop'
+              ? `scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height}`
+              : `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=black`
+            args.push('-vf', `${prefix}${scale}`)
+          }
+        }
+        // H.264 only where the container accepts it; other containers keep FFmpeg's default encoder for that format.
+        if (H264_FORMATS.has(format)) args.push('-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '23', '-pix_fmt', 'yuv420p')
       }
-      args.push('-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '23', '-c:a', 'aac', '-b:a', '192k', '-pix_fmt', 'yuv420p')
-      if (['mp4','mov','m4v'].includes(format)) args.push('-movflags', '+faststart')
-    } else if (['mp4', 'mov', 'm4v'].includes(format)) args.push('-movflags', '+faststart')
+      if (format === 'gif') args.push('-an')
+      if (['mp4', 'mov', 'm4v'].includes(format)) args.push('-movflags', '+faststart')
+    }
     args.push(outputName)
 
     options.onLog(`Convertendo para ${format.toUpperCase()}...`)
@@ -137,7 +156,7 @@ async function runConversion(
 export function convertMedia(
   file: File,
   format: string,
-  options: { bitrate: string; peakProtection: boolean; videoOptions?: { aspect: string; fit: 'blur'|'crop'|'contain'; rotation: '0'|'90'|'180'|'270' }; onProgress: (value: number) => void; onLog: (message: string) => void }
+  options: ConversionOptions
 ) {
   // FFmpeg.wasm uses a shared virtual filesystem; serialize jobs to avoid file and state collisions.
   const task = conversionQueue.then(() => runConversion(file, format, options))
@@ -164,6 +183,43 @@ export async function decodeAudioToPcm(file: File, onProgress?: (value: number) 
       if (!(data instanceof Uint8Array) || data.length < 4096) throw new Error('O áudio convertido ficou vazio ou é curto demais para separar.')
       onProgress?.(1)
       return new Uint8Array(data)
+    } finally {
+      await ffmpeg.deleteFile(inputName).catch(() => undefined)
+      await ffmpeg.deleteFile(outputName).catch(() => undefined)
+    }
+  })
+  conversionQueue = task.catch(() => undefined)
+  return task
+}
+
+/** Decodes any supported file to 44.1 kHz stereo float32 channels for the in-browser stems engine. */
+export async function decodeAudioToFloat32(file: File, onProgress?: (value: number) => void): Promise<{ left: Float32Array; right: Float32Array; sampleRate: number }> {
+  if (!file.size) throw new Error('O arquivo de áudio está vazio.')
+  if (file.size > 500 * 1024 * 1024) throw new Error('O arquivo ultrapassa o limite de 500 MB.')
+  const task = conversionQueue.then(async () => {
+    const ffmpeg = await getFFmpeg(undefined, onProgress)
+    const token = crypto.randomUUID().replace(/-/g, '')
+    const extension = file.name.split('.').pop()?.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 8) || 'bin'
+    const inputName = `stems_input_${token}.${extension}`
+    const outputName = `stems_f32_${token}.raw`
+    try {
+      onProgress?.(0)
+      await ffmpeg.writeFile(inputName, await fetchFile(file))
+      const code = await ffmpeg.exec(['-y', '-i', inputName, '-vn', '-ac', '2', '-ar', '44100', '-f', 'f32le', '-acodec', 'pcm_f32le', outputName])
+      if (code !== 0) throw new Error('Não foi possível decodificar este áudio. Verifique se o arquivo contém uma faixa de áudio válida.')
+      const data = await ffmpeg.readFile(outputName)
+      if (!(data instanceof Uint8Array) || data.length < 44100 * 8) throw new Error('O áudio é curto demais para separar (mínimo de 1 segundo).')
+      // Copy into a fresh, 4-byte aligned buffer before viewing it as float32.
+      const interleaved = new Float32Array(data.slice(0, data.length - (data.length % 8)).buffer)
+      const frames = interleaved.length / 2
+      const left = new Float32Array(frames)
+      const right = new Float32Array(frames)
+      for (let i = 0, j = 0; i < frames; i++, j += 2) {
+        left[i] = interleaved[j]
+        right[i] = interleaved[j + 1]
+      }
+      onProgress?.(1)
+      return { left, right, sampleRate: 44100 }
     } finally {
       await ffmpeg.deleteFile(inputName).catch(() => undefined)
       await ffmpeg.deleteFile(outputName).catch(() => undefined)

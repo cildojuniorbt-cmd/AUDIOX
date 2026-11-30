@@ -3,7 +3,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main, chore/firebase-hosting-setup]
+    branches: [main]
 jobs:
   web-build:
     name: TypeScript and web production build
