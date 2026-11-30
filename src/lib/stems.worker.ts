@@ -7,6 +7,8 @@ export type StemsWorkerRequest = {
   sampleRate: number
   device: 'wasm' | 'webgpu'
   step: number
+  /** long tracks run in parts of this many seconds, crossfaded, so memory stays bounded by the part, not the track */
+  partSeconds: number
 }
 
 export type StemsWorkerResponse =
@@ -25,15 +27,58 @@ const post = (message: StemsWorkerResponse, transfer: Transferable[] = []) => sc
 scope.onmessage = async (event: MessageEvent<StemsWorkerRequest>) => {
   const request = event.data
   if (request?.type !== 'run') return
-  const run = (device: 'wasm' | 'webgpu') => separate(
-    { channelData: [request.left, request.right], sampleRate: request.sampleRate },
+  const { left, right, sampleRate } = request
+  const frames = left.length
+  const part = Math.max(20, request.partSeconds) * sampleRate
+  const overlap = 4 * sampleRate
+  const starts: number[] = []
+  for (let start = 0; start < frames; start += part) starts.push(start)
+  // A short tail is merged into the previous part instead of running on its own.
+  if (starts.length > 1 && frames - starts[starts.length - 1] < overlap * 2) starts.pop()
+
+  const separatePart = (device: 'wasm' | 'webgpu', a: number, b: number, partIndex: number, perPart: { value: number }) => separate(
+    { channelData: [left.subarray(a, b), right.subarray(a, b)], sampleRate },
     {
       model: 'scnet',
       device,
       step: request.step,
-      progress: ({ chunk, totalChunks }) => post({ type: 'progress', chunk, totalChunks })
+      progress: ({ chunk, totalChunks }) => {
+        if (partIndex === 0) perPart.value = totalChunks
+        const per = Math.max(perPart.value, 1)
+        post({ type: 'progress', chunk: Math.min(partIndex * per + chunk, starts.length * per), totalChunks: starts.length * per })
+      }
     }
   )
+
+  const run = async (device: 'wasm' | 'webgpu') => {
+    const perPart = { value: 1 }
+    if (starts.length === 1) {
+      const result = await separatePart(device, 0, frames, 0, perPart)
+      return { sampleRate: result.sampleRate, stems: result.stems }
+    }
+    // Parts overlap by 2 × overlap; complementary linear ramps make the weights sum to one there.
+    const stems: Record<string, Float32Array[]> = {}
+    for (let k = 0; k < starts.length; k++) {
+      const a = Math.max(0, starts[k] - overlap)
+      const end = k + 1 < starts.length ? starts[k + 1] : frames
+      const b = Math.min(frames, end + overlap)
+      const result = await separatePart(device, a, b, k, perPart)
+      for (const [name, channels] of Object.entries(result.stems)) {
+        const target = stems[name] ??= [new Float32Array(frames), new Float32Array(frames)]
+        for (let c = 0; c < 2; c++) {
+          const source = channels[Math.min(c, channels.length - 1)]
+          for (let i = 0; i < source.length; i++) {
+            const g = a + i
+            let w = 1
+            if (k > 0 && g < a + 2 * overlap) w = (g - a) / (2 * overlap)
+            if (k + 1 < starts.length && g >= b - 2 * overlap) w = Math.min(w, (b - g) / (2 * overlap))
+            target[c][g] += source[i] * w
+          }
+        }
+      }
+    }
+    return { sampleRate, stems }
+  }
   try {
     let device = request.device
     post({ type: 'status', device, message: device === 'webgpu' ? 'Iniciando o motor de IA na GPU (WebGPU)…' : 'Iniciando o motor de IA no processador (WebAssembly)…' })

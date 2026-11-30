@@ -145,7 +145,7 @@ async function separateInBrowser(file: File, format: StemFormat, speed: StemSpee
         reject(new Error(event.message || 'Não foi possível iniciar o motor de IA neste navegador.'))
       }
       onProgress(0.1, 'Carregando o modelo de IA…')
-      const request: StemsWorkerRequest = { type: 'run', left, right, sampleRate, device, step: speed === 'fast' ? 0.5 : 0.25 }
+      const request: StemsWorkerRequest = { type: 'run', left, right, sampleRate, device, step: speed === 'fast' ? 0.5 : 0.25, partSeconds: caps.platform === 'desktop' ? 120 : 45 }
       worker.postMessage(request, [left.buffer, right.buffer])
     })
   } finally {
