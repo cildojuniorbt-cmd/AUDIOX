@@ -5,10 +5,13 @@ import type { StemsWorkerRequest, StemsWorkerResponse } from './stems.worker'
 
 /** auto: the Stemd desktop engine when it answers on this computer, otherwise the in-browser engine. */
 export type StemEngineChoice = 'auto' | 'stemd' | 'browser'
-/** fast: each sample heard in two overlapping segments (about half the time); quality: in four (the model's reference). */
-export type StemSpeed = 'fast' | 'quality'
+/** quality: each sample heard in four overlapping segments (the model's reference); fast: two (about half the time); turbo: segments overlap by a quarter (about a third of the time). */
+export type StemSpeed = 'turbo' | 'fast' | 'quality'
 export type StemProgress = (fraction: number | null, stage: string) => void
 export type StemRunResult = { engine: 'stemd' | 'browser'; detail: string; stems: SeparatedStem[] }
+
+const STEPS: Record<StemSpeed, number> = { quality: 0.25, fast: 0.5, turbo: 0.75 }
+const GPU_FAILED_KEY = 'audiox-webgpu-failed'
 
 export const STEM_LABELS: Record<string, string> = { vocals: 'Vocais', drums: 'Bateria', bass: 'Baixo', other: 'Outros' }
 
@@ -101,7 +104,13 @@ async function separateInBrowser(file: File, format: StemFormat, speed: StemSpee
     throw new Error(`Esta faixa tem ${Math.ceil(seconds / 60)} min. Neste dispositivo, o motor do navegador aceita até ${limit / 60} min por vez para não esgotar a memória. Corte a faixa ou use o Stemd no computador.`)
   }
 
-  const device: StemsWorkerRequest['device'] = caps.webgpu && caps.platform !== 'ios' ? 'webgpu' : 'wasm'
+  // WebGPU ships in Safari 26 (iOS 26) and Chrome; a device where it failed once goes straight to WebAssembly.
+  let gpuFailed = false
+  try { gpuFailed = localStorage.getItem(GPU_FAILED_KEY) === '1' } catch { /* storage unavailable */ }
+  const device: StemsWorkerRequest['device'] = caps.webgpu && !gpuFailed ? 'webgpu' : 'wasm'
+  const threads = window.crossOriginIsolated ? Math.max(1, Math.min(4, navigator.hardwareConcurrency || 1)) : 1
+  const busy = window as Window & { __audioxBusy?: boolean }
+  busy.__audioxBusy = true
   const worker = new Worker(new URL('./stems.worker.ts', import.meta.url), { type: 'module', name: 'audiox-stems' })
   let usedDevice: StemsWorkerRequest['device'] = device
   let lastFraction = 0.1
@@ -128,6 +137,7 @@ async function separateInBrowser(file: File, format: StemFormat, speed: StemSpee
       worker.onmessage = (event: MessageEvent<StemsWorkerResponse>) => {
         const message = event.data
         if (message.type === 'status') {
+          if (message.device === 'wasm' && device === 'webgpu') { try { localStorage.setItem(GPU_FAILED_KEY, '1') } catch { /* ignore */ } }
           if (message.device) usedDevice = message.device
           onProgress(lastFraction, message.message)
         } else if (message.type === 'progress') {
@@ -145,10 +155,11 @@ async function separateInBrowser(file: File, format: StemFormat, speed: StemSpee
         reject(new Error(event.message || 'Não foi possível iniciar o motor de IA neste navegador.'))
       }
       onProgress(0.1, 'Carregando o modelo de IA…')
-      const request: StemsWorkerRequest = { type: 'run', left, right, sampleRate, device, step: speed === 'fast' ? 0.5 : 0.25, partSeconds: caps.platform === 'desktop' ? 120 : 45 }
+      const request: StemsWorkerRequest = { type: 'run', left, right, sampleRate, device, step: STEPS[speed], partSeconds: caps.platform === 'desktop' ? 120 : 45, threads }
       worker.postMessage(request, [left.buffer, right.buffer])
     })
   } finally {
+    busy.__audioxBusy = false
     worker.terminate()
     void wakeLock?.release().catch(() => undefined)
   }
@@ -171,7 +182,7 @@ async function separateInBrowser(file: File, format: StemFormat, speed: StemSpee
     stems.push({ name: stem.name, file: new File([blob], `${base} - ${label}.${format}`, { type: format === 'mp3' ? 'audio/mpeg' : 'audio/wav', lastModified: Date.now() }) })
   }
   onProgress(1, 'Concluído')
-  const deviceLabel = result.device === 'webgpu' || usedDevice === 'webgpu' ? 'GPU (WebGPU)' : 'processador (WebAssembly)'
+  const deviceLabel = result.device === 'webgpu' && usedDevice === 'webgpu' ? 'GPU (WebGPU)' : `processador (${threads} ${threads > 1 ? 'núcleos' : 'núcleo'})`
   return { engine: 'browser', detail: `Navegador · SCNet · ${deviceLabel}`, stems }
 }
 

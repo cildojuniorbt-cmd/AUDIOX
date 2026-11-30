@@ -37,22 +37,12 @@ export default defineConfig({
           { src: 'pwa-512.svg', sizes: '512x512', type: 'image/svg+xml', purpose: 'any' }
         ]
       },
-      workbox: {
-        navigateFallback: 'index.html',
-        cleanupOutdatedCaches: true,
-        clientsClaim: true,
+      strategies: 'injectManifest',
+      srcDir: 'src',
+      filename: 'sw.ts',
+      injectManifest: {
         globPatterns: ['**/*.{js,css,html,svg,woff2}'],
-        maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
-        runtimeCaching: [{
-          urlPattern: /\/ffmpeg\/.*\.(?:js|wasm)$/i,
-          handler: 'CacheFirst',
-          options: { cacheName: 'audiox-ffmpeg-assets', expiration: { maxEntries: 4, maxAgeSeconds: 2592000 }, cacheableResponse: { statuses: [0, 200] } }
-        }, {
-          // ONNX Runtime Web binaries for the in-browser stems engine, kept for offline separation.
-          urlPattern: /\/assets\/ort-wasm[^/]*\.wasm$/i,
-          handler: 'CacheFirst',
-          options: { cacheName: 'audiox-onnx-runtime', expiration: { maxEntries: 12, maxAgeSeconds: 2592000 }, cacheableResponse: { statuses: [0, 200] } }
-        }]
+        maximumFileSizeToCacheInBytes: 8 * 1024 * 1024
       }
     })
   ]

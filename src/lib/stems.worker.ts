@@ -1,4 +1,5 @@
 import separate from '@audio/neural-separate'
+import { env as ortEnv } from 'onnxruntime-web/wasm'
 
 export type StemsWorkerRequest = {
   type: 'run'
@@ -9,6 +10,8 @@ export type StemsWorkerRequest = {
   step: number
   /** long tracks run in parts of this many seconds, crossfaded, so memory stays bounded by the part, not the track */
   partSeconds: number
+  /** WebAssembly threads; above 1 only when the page is cross-origin isolated */
+  threads: number
 }
 
 export type StemsWorkerResponse =
@@ -28,6 +31,8 @@ scope.onmessage = async (event: MessageEvent<StemsWorkerRequest>) => {
   const request = event.data
   if (request?.type !== 'run') return
   const { left, right, sampleRate } = request
+  // Same module instance @audio/neural-runtime imports, so the setting applies to its sessions.
+  ortEnv.wasm.numThreads = request.threads
   const frames = left.length
   const part = Math.max(20, request.partSeconds) * sampleRate
   const overlap = 4 * sampleRate
@@ -81,7 +86,7 @@ scope.onmessage = async (event: MessageEvent<StemsWorkerRequest>) => {
   }
   try {
     let device = request.device
-    post({ type: 'status', device, message: device === 'webgpu' ? 'Iniciando o motor de IA na GPU (WebGPU)…' : 'Iniciando o motor de IA no processador (WebAssembly)…' })
+    post({ type: 'status', device, message: device === 'webgpu' ? 'Iniciando o motor de IA na GPU (WebGPU)…' : `Iniciando o motor de IA no processador (${request.threads > 1 ? `${request.threads} núcleos` : '1 núcleo'})…` })
     let result
     try {
       result = await run(device)
