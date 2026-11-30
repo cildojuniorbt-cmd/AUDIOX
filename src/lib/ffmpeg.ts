@@ -127,6 +127,8 @@ async function runConversion(
         // H.264 only where the container accepts it; other containers keep FFmpeg's default encoder for that format.
         if (H264_FORMATS.has(format)) args.push('-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '23', '-pix_fmt', 'yuv420p')
       }
+      // FFmpeg's default WebM encoder (VP9) is impractically slow in single-thread WebAssembly; VP8 realtime is not.
+      if (format === 'webm') args.push('-c:v', 'libvpx', '-deadline', 'realtime', '-cpu-used', '8', '-b:v', '2M', '-c:a', 'libopus', '-b:a', '128k')
       if (format === 'gif') args.push('-an')
       if (['mp4', 'mov', 'm4v'].includes(format)) args.push('-movflags', '+faststart')
     }
