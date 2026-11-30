@@ -109,8 +109,6 @@ async function separateInBrowser(file: File, format: StemFormat, speed: StemSpee
   try { gpuFailed = localStorage.getItem(GPU_FAILED_KEY) === '1' } catch { /* storage unavailable */ }
   const device: StemsWorkerRequest['device'] = caps.webgpu && !gpuFailed ? 'webgpu' : 'wasm'
   const threads = window.crossOriginIsolated ? Math.max(1, Math.min(4, navigator.hardwareConcurrency || 1)) : 1
-  const busy = window as Window & { __audioxBusy?: boolean }
-  busy.__audioxBusy = true
   const worker = new Worker(new URL('./stems.worker.ts', import.meta.url), { type: 'module', name: 'audiox-stems' })
   let usedDevice: StemsWorkerRequest['device'] = device
   let lastFraction = 0.1
@@ -159,7 +157,6 @@ async function separateInBrowser(file: File, format: StemFormat, speed: StemSpee
       worker.postMessage(request, [left.buffer, right.buffer])
     })
   } finally {
-    busy.__audioxBusy = false
     worker.terminate()
     void wakeLock?.release().catch(() => undefined)
   }
