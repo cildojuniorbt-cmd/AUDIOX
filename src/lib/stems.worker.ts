@@ -24,10 +24,13 @@ type WorkerScope = {
   postMessage: (message: unknown, transfer: Transferable[]) => void
   onmessage: ((event: MessageEvent<StemsWorkerRequest>) => void) | null
 }
-const scope = self as unknown as WorkerScope
+const scope = self as unknown as WorkerScope & { name?: string }
+// ONNX Runtime starts its WebAssembly threads from this same script, named 'em-pthread…'; those workers belong to
+// the runtime (which already installed its own message handler on import), so this file must not take them over.
+const isRuntimeThread = typeof scope.name === 'string' && scope.name.startsWith('em-pthread')
 const post = (message: StemsWorkerResponse, transfer: Transferable[] = []) => scope.postMessage(message, transfer)
 
-scope.onmessage = async (event: MessageEvent<StemsWorkerRequest>) => {
+if (!isRuntimeThread) scope.onmessage = async (event: MessageEvent<StemsWorkerRequest>) => {
   const request = event.data
   if (request?.type !== 'run') return
   const { left, right, sampleRate } = request
