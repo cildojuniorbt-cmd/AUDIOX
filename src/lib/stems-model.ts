@@ -24,7 +24,7 @@ function describe(id: StemsModelId, name: string, label: string, sizeBytes: numb
 /** Both SCNet checkpoints (Tong et al., ICASSP 2024), int8 ONNX exports by audiojs. large: about +1 dB on vocals, drums and other, ~4.5x the time. */
 export const STEMS_MODELS: Record<StemsModelId, StemsModelInfo> = {
   scnet: describe('scnet', 'SCNet · int8', 'Padrão · rápido', 12_900_277, 1),
-  'scnet-large': describe('scnet-large', 'SCNet-large · int8', 'Alta qualidade · ~4× mais lento', 45_000_000, 4.5)
+  'scnet-large': describe('scnet-large', 'SCNet-large · int8', 'Alta qualidade · ~4× mais lento', 45_082_486, 4.5)
 }
 export const STEMS_MODEL = STEMS_MODELS.scnet
 
