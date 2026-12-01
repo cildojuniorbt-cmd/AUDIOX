@@ -1,5 +1,4 @@
 import separate from '@audio/neural-separate'
-import { env as ortEnv } from 'onnxruntime-web/wasm'
 
 export type StemsWorkerRequest = {
   type: 'run'
@@ -10,8 +9,6 @@ export type StemsWorkerRequest = {
   step: number
   /** long tracks run in parts of this many seconds, crossfaded, so memory stays bounded by the part, not the track */
   partSeconds: number
-  /** WebAssembly threads; above 1 only when the page is cross-origin isolated */
-  threads: number
 }
 
 export type StemsWorkerResponse =
@@ -24,18 +21,13 @@ type WorkerScope = {
   postMessage: (message: unknown, transfer: Transferable[]) => void
   onmessage: ((event: MessageEvent<StemsWorkerRequest>) => void) | null
 }
-const scope = self as unknown as WorkerScope & { name?: string }
-// ONNX Runtime starts its WebAssembly threads from this same script, named 'em-pthread…'; those workers belong to
-// the runtime (which already installed its own message handler on import), so this file must not take them over.
-const isRuntimeThread = typeof scope.name === 'string' && scope.name.startsWith('em-pthread')
+const scope = self as unknown as WorkerScope
 const post = (message: StemsWorkerResponse, transfer: Transferable[] = []) => scope.postMessage(message, transfer)
 
-if (!isRuntimeThread) scope.onmessage = async (event: MessageEvent<StemsWorkerRequest>) => {
+scope.onmessage = async (event: MessageEvent<StemsWorkerRequest>) => {
   const request = event.data
   if (request?.type !== 'run') return
   const { left, right, sampleRate } = request
-  // Same module instance @audio/neural-runtime imports, so the setting applies to its sessions.
-  ortEnv.wasm.numThreads = request.threads
   const frames = left.length
   const part = Math.max(20, request.partSeconds) * sampleRate
   const overlap = 4 * sampleRate
@@ -89,7 +81,7 @@ if (!isRuntimeThread) scope.onmessage = async (event: MessageEvent<StemsWorkerRe
   }
   try {
     let device = request.device
-    post({ type: 'status', device, message: device === 'webgpu' ? 'Iniciando o motor de IA na GPU (WebGPU)…' : `Iniciando o motor de IA no processador (${request.threads > 1 ? `${request.threads} núcleos` : '1 núcleo'})…` })
+    post({ type: 'status', device, message: device === 'webgpu' ? 'Iniciando o motor de IA na GPU (WebGPU)…' : 'Iniciando o motor de IA no processador (WebAssembly)…' })
     let result
     try {
       result = await run(device)
