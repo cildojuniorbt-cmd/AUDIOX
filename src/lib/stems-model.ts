@@ -5,25 +5,35 @@ import { models, REVISIONS } from '@audio/neural-separate'
  * Weights are fetched only when the user taps install, verified by SHA-256 and kept in the Cache API
  * under the same key @audio/neural-separate reads, so separation never downloads it twice.
  */
-const preset = models.scnet
-export const STEMS_MODEL = {
-  id: 'scnet',
-  name: 'SCNet · int8',
-  sizeBytes: 12_900_277,
-  sha256: preset.sha256 ?? '98228931494151762a1c4ab1ec7899a894b1f81fd4a509921a9d2f9bacc50845',
-  url: `https://huggingface.co/${preset.repo}/resolve/${REVISIONS.scnet}/${preset.file}`,
-  card: 'https://huggingface.co/audiojs/scnet',
-  source: 'https://github.com/starrytong/SCNet',
-  license: 'MIT (código e pesos, declarado pelo autor)',
-  trainingData: 'MUSDB18-HQ, cujo material é licenciado para fins educacionais'
-} as const
+export type StemsModelId = 'scnet' | 'scnet-large'
+type StemsModelInfo = { id: StemsModelId; name: string; label: string; sizeBytes: number; sha256: string; url: string; card: string; source: string; license: string; trainingData: string; slowdown: number }
+
+function describe(id: StemsModelId, name: string, label: string, sizeBytes: number, slowdown: number): StemsModelInfo {
+  const preset = models[id]
+  return {
+    id, name, label, sizeBytes, slowdown,
+    sha256: preset.sha256 ?? '',
+    url: `https://huggingface.co/${preset.repo}/resolve/${REVISIONS[id]}/${preset.file}`,
+    card: `https://huggingface.co/${preset.repo}`,
+    source: 'https://github.com/starrytong/SCNet',
+    license: 'MIT (código e pesos, declarado pelo autor)',
+    trainingData: 'MUSDB18-HQ, cujo material é licenciado para fins educacionais'
+  }
+}
+
+/** Both SCNet checkpoints (Tong et al., ICASSP 2024), int8 ONNX exports by audiojs. large: about +1 dB on vocals, drums and other, ~4.5x the time. */
+export const STEMS_MODELS: Record<StemsModelId, StemsModelInfo> = {
+  scnet: describe('scnet', 'SCNet · int8', 'Padrão · rápido', 12_900_277, 1),
+  'scnet-large': describe('scnet-large', 'SCNet-large · int8', 'Alta qualidade · ~4× mais lento', 45_000_000, 4.5)
+}
+export const STEMS_MODEL = STEMS_MODELS.scnet
 
 const CACHE_NAME = 'audio-neural'
-export async function isModelInstalled(): Promise<boolean> {
+export async function isModelInstalled(id: StemsModelId = 'scnet'): Promise<boolean> {
   if (typeof caches === 'undefined') return false
   try {
     const cache = await caches.open(CACHE_NAME)
-    return !!(await cache.match(STEMS_MODEL.url))
+    return !!(await cache.match(STEMS_MODELS[id].url))
   } catch {
     return false
   }
@@ -35,7 +45,8 @@ async function sha256Hex(bytes: Uint8Array): Promise<string> {
 }
 
 /** Downloads the model with real progress, refuses it unless the SHA-256 matches, then stores it for offline use. */
-export async function installModel(onProgress: (fraction: number | null) => void, signal?: AbortSignal): Promise<void> {
+export async function installModel(id: StemsModelId, onProgress: (fraction: number | null) => void, signal?: AbortSignal): Promise<void> {
+  const STEMS_MODEL = STEMS_MODELS[id]
   if (typeof caches === 'undefined') throw new Error('Este navegador não oferece armazenamento de cache para guardar o modelo. Tente outro navegador ou desative a navegação privada.')
   try { await navigator.storage?.persist?.() } catch { /* optional */ }
   let response: Response
@@ -71,12 +82,13 @@ export async function installModel(onProgress: (fraction: number | null) => void
   try {
     await cache.put(STEMS_MODEL.url, new Response(file.slice(), { headers: { 'Content-Type': 'application/octet-stream', 'Content-Length': String(file.length) } }))
   } catch {
-    throw new Error('O navegador não tem espaço disponível para guardar o modelo (cerca de 13 MB). Libere espaço e tente novamente.')
+    throw new Error('O navegador não tem espaço disponível para guardar o modelo. Libere espaço e tente novamente.')
   }
   onProgress(1)
 }
 
-export async function removeModel(): Promise<void> {
+export async function removeModel(id: StemsModelId): Promise<void> {
+  const STEMS_MODEL = STEMS_MODELS[id]
   if (typeof caches === 'undefined') return
   const cache = await caches.open(CACHE_NAME)
   await cache.delete(STEMS_MODEL.url)

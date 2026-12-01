@@ -9,6 +9,7 @@ export type StemsWorkerRequest = {
   step: number
   /** long tracks run in parts of this many seconds, crossfaded, so memory stays bounded by the part, not the track */
   partSeconds: number
+  model: 'scnet' | 'scnet-large'
 }
 
 export type StemsWorkerResponse =
@@ -39,7 +40,7 @@ scope.onmessage = async (event: MessageEvent<StemsWorkerRequest>) => {
   const separatePart = (device: 'wasm' | 'webgpu', a: number, b: number, partIndex: number, perPart: { value: number }) => separate(
     { channelData: [left.subarray(a, b), right.subarray(a, b)], sampleRate },
     {
-      model: 'scnet',
+      model: request.model,
       device,
       step: request.step,
       progress: ({ chunk, totalChunks }) => {
