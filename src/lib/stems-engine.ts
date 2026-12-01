@@ -2,11 +2,14 @@ import { checkStemEngine, separateWithLocalEngine, type SeparatedStem, type Stem
 import { convertMedia, decodeAudioToFloat32, decodeAudioToPcm } from './ffmpeg'
 import { detectStemsCapabilities, type StemsPlatform } from './stems-capabilities'
 import type { StemsWorkerRequest, StemsWorkerResponse } from './stems.worker'
+import { STEMS_MODELS, type StemsModelId } from './stems-model'
 
 /** auto: the Stemd desktop engine when it answers on this computer, otherwise the in-browser engine. */
 export type StemEngineChoice = 'auto' | 'stemd' | 'browser'
 /** fast: each sample heard in two overlapping segments (about half the time); quality: in four (the model's reference). */
 export type StemSpeed = 'turbo' | 'fast' | 'quality'
+/** auto: GPU where it is known to work (not yet on iPhone), CPU otherwise; gpu/cpu: the user's explicit choice. */
+export type StemAccelerator = 'auto' | 'gpu' | 'cpu'
 export type StemProgress = (fraction: number | null, stage: string) => void
 export type StemRunResult = { engine: 'stemd' | 'browser'; detail: string; stems: SeparatedStem[] }
 
@@ -87,7 +90,7 @@ async function separateWithStemd(file: File, format: StemFormat, onProgress: Ste
   return { engine: 'stemd', detail: `Stemd · ${health.model || health.model_id} · ${health.device || 'dispositivo local'}`, stems }
 }
 
-async function separateInBrowser(file: File, format: StemFormat, speed: StemSpeed, onProgress: StemProgress, signal?: AbortSignal): Promise<StemRunResult> {
+async function separateInBrowser(file: File, format: StemFormat, speed: StemSpeed, model: StemsModelId, accelerator: StemAccelerator, onProgress: StemProgress, signal?: AbortSignal): Promise<StemRunResult> {
   const caps = await detectStemsCapabilities()
   if (!caps.wasm) throw new Error('Este navegador não oferece WebAssembly, necessário para separar no dispositivo.')
   if (typeof Worker === 'undefined') throw new Error('Este navegador não oferece Web Workers, necessários para separar no dispositivo.')
@@ -101,14 +104,18 @@ async function separateInBrowser(file: File, format: StemFormat, speed: StemSpee
     throw new Error(`Esta faixa tem ${Math.ceil(seconds / 60)} min. Neste dispositivo, o motor do navegador aceita até ${limit / 60} min por vez para não esgotar a memória. Corte a faixa ou use o Stemd no computador.`)
   }
 
-  const device: StemsWorkerRequest['device'] = caps.webgpu && caps.platform !== 'ios' ? 'webgpu' : 'wasm'
+  const device: StemsWorkerRequest['device'] = !caps.webgpu || accelerator === 'cpu' ? 'wasm' : accelerator === 'gpu' || caps.platform !== 'ios' ? 'webgpu' : 'wasm'
+  if (accelerator === 'gpu' && !caps.webgpu) onProgress(0.08, 'Este navegador não oferece WebGPU; usando o processador…')
   const worker = new Worker(new URL('./stems.worker.ts', import.meta.url), { type: 'module', name: 'audiox-stems' })
   let usedDevice: StemsWorkerRequest['device'] = device
   let lastFraction = 0.1
-  let segmentsStartedAt = 0
+  // Phones slow down as they heat up, so estimate from the pace of the last few segments, not the first ones.
+  const segmentTimes: number[] = []
   const remaining = (chunk: number, total: number) => {
-    if (chunk < 2 || !segmentsStartedAt) return ''
-    const perSegment = (performance.now() - segmentsStartedAt) / (chunk - 1)
+    segmentTimes.push(performance.now())
+    if (segmentTimes.length > 6) segmentTimes.shift()
+    if (segmentTimes.length < 2) return ''
+    const perSegment = (segmentTimes[segmentTimes.length - 1] - segmentTimes[0]) / (segmentTimes.length - 1)
     const minutes = Math.ceil((perSegment * (total - chunk + 1)) / 60000)
     return minutes <= 1 ? ' · menos de 1 min restante' : ` · cerca de ${minutes} min restantes`
   }
@@ -131,7 +138,6 @@ async function separateInBrowser(file: File, format: StemFormat, speed: StemSpee
           if (message.device) usedDevice = message.device
           onProgress(lastFraction, message.message)
         } else if (message.type === 'progress') {
-          if (message.chunk === 1) segmentsStartedAt = performance.now()
           lastFraction = 0.1 + 0.8 * (message.totalChunks > 0 ? (message.chunk - 1) / message.totalChunks : 0)
           onProgress(lastFraction, `Separando com IA · segmento ${message.chunk} de ${message.totalChunks}${remaining(message.chunk, message.totalChunks)}`)
         } else if (message.type === 'done') {
@@ -145,7 +151,7 @@ async function separateInBrowser(file: File, format: StemFormat, speed: StemSpee
         reject(new Error(event.message || 'Não foi possível iniciar o motor de IA neste navegador.'))
       }
       onProgress(0.1, 'Carregando o modelo de IA…')
-      const request: StemsWorkerRequest = { type: 'run', left, right, sampleRate, device, step: speed === 'turbo' ? 0.75 : speed === 'fast' ? 0.5 : 0.25, partSeconds: caps.platform === 'desktop' ? 120 : 45 }
+      const request: StemsWorkerRequest = { type: 'run', left, right, sampleRate, device, step: speed === 'turbo' ? 0.75 : speed === 'fast' ? 0.5 : 0.25, model, partSeconds: caps.platform === 'desktop' ? 120 : 45 }
       worker.postMessage(request, [left.buffer, right.buffer])
     })
   } finally {
@@ -172,19 +178,19 @@ async function separateInBrowser(file: File, format: StemFormat, speed: StemSpee
   }
   onProgress(1, 'Concluído')
   const deviceLabel = result.device === 'webgpu' || usedDevice === 'webgpu' ? 'GPU (WebGPU)' : 'processador (WebAssembly)'
-  return { engine: 'browser', detail: `Navegador · SCNet · ${deviceLabel}`, stems }
+  return { engine: 'browser', detail: `Navegador · ${STEMS_MODELS[model].name.split(' · ')[0]} · ${deviceLabel}`, stems }
 }
 
 /** Separates a local file into vocals, drums, bass and other. Audio never leaves the device. */
 export async function separateStems(
   file: File,
-  options: { engine: StemEngineChoice; format: StemFormat; speed: StemSpeed; onProgress: StemProgress; signal?: AbortSignal }
+  options: { engine: StemEngineChoice; format: StemFormat; speed: StemSpeed; model: StemsModelId; accelerator: StemAccelerator; onProgress: StemProgress; signal?: AbortSignal }
 ): Promise<StemRunResult> {
-  const { engine, format, speed, onProgress, signal } = options
+  const { engine, format, speed, model, accelerator, onProgress, signal } = options
   if (engine === 'stemd') return separateWithStemd(file, format, onProgress, signal)
   if (engine === 'auto') {
     onProgress(null, 'Procurando o Stemd neste computador…')
     if (await detectStemd()) return separateWithStemd(file, format, onProgress, signal)
   }
-  return separateInBrowser(file, format, speed, onProgress, signal)
+  return separateInBrowser(file, format, speed, model, accelerator, onProgress, signal)
 }
