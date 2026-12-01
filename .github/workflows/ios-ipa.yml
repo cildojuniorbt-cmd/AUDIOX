@@ -29,14 +29,32 @@ jobs:
         run: npx tauri ios init --ci
       - name: Build the web app
         run: npm run build
+      - name: Build the Rust library for iPhone
+        # Normally `tauri ios build` drives this from Xcode, but it requires an Apple signing team.
+        # Building it here (with the production custom protocol) lets Xcode compile the app unsigned.
+        working-directory: src-tauri
+        run: |
+          cargo build --release --lib --target aarch64-apple-ios --features tauri/custom-protocol
+          mkdir -p gen/apple/Externals/arm64/release
+          cp target/aarch64-apple-ios/release/libaudiox_lib.a gen/apple/Externals/arm64/release/libapp.a
+          ls -lh gen/apple/Externals/arm64/release/libapp.a
       - name: Build the iOS app without signing (SideStore/AltStore sign it on the phone)
         run: |
           PROJECT=$(ls -d src-tauri/gen/apple/*.xcodeproj | head -1)
+          # Replace the "Build Rust Code" phase, which needs the running Tauri CLI, with a no-op: the library is built above.
+          python3 - "$PROJECT/project.pbxproj" <<'PY'
+          import re, sys
+          path = sys.argv[1]
+          text = open(path).read()
+          text, n = re.subn(r'shellScript = "[^"]*tauri ios xcode-script[^"]*";', 'shellScript = "echo Rust library prebuilt by CI";', text)
+          print('patched build phases:', n)
+          assert n >= 1
+          open(path, 'w').write(text)
+          PY
           SCHEME=$(xcodebuild -list -project "$PROJECT" | awk '/Schemes:/{getline; gsub(/^ +/,""); print; exit}')
-          echo "project=$PROJECT scheme=$SCHEME"
           xcodebuild -project "$PROJECT" -scheme "$SCHEME" -configuration release -sdk iphoneos \
             -destination 'generic/platform=iOS' -derivedDataPath build/ios \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" ARCHS=arm64 build
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" ARCHS=arm64 ONLY_ACTIVE_ARCH=YES build
       - name: Package IPA
         run: |
           APP=$(find build/ios/Build/Products -maxdepth 2 -name '*.app' -type d | head -1)
