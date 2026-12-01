@@ -46,7 +46,7 @@ jobs:
           import re, sys
           path = sys.argv[1]
           text = open(path).read()
-          text, n = re.subn(r'shellScript = "[^"]*tauri ios xcode-script[^"]*";', 'shellScript = "echo Rust library prebuilt by CI";', text)
+          text, n = re.subn(r'shellScript = "(?:[^"\\]|\\.)*?tauri ios xcode-script(?:[^"\\]|\\.)*";', 'shellScript = "echo Rust library prebuilt by CI";', text)
           print('patched build phases:', n)
           assert n >= 1
           open(path, 'w').write(text)
