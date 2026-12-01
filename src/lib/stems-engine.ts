@@ -6,7 +6,7 @@ import type { StemsWorkerRequest, StemsWorkerResponse } from './stems.worker'
 /** auto: the Stemd desktop engine when it answers on this computer, otherwise the in-browser engine. */
 export type StemEngineChoice = 'auto' | 'stemd' | 'browser'
 /** fast: each sample heard in two overlapping segments (about half the time); quality: in four (the model's reference). */
-export type StemSpeed = 'fast' | 'quality'
+export type StemSpeed = 'turbo' | 'fast' | 'quality'
 export type StemProgress = (fraction: number | null, stage: string) => void
 export type StemRunResult = { engine: 'stemd' | 'browser'; detail: string; stems: SeparatedStem[] }
 
@@ -145,7 +145,7 @@ async function separateInBrowser(file: File, format: StemFormat, speed: StemSpee
         reject(new Error(event.message || 'Não foi possível iniciar o motor de IA neste navegador.'))
       }
       onProgress(0.1, 'Carregando o modelo de IA…')
-      const request: StemsWorkerRequest = { type: 'run', left, right, sampleRate, device, step: speed === 'fast' ? 0.5 : 0.25, partSeconds: caps.platform === 'desktop' ? 120 : 45 }
+      const request: StemsWorkerRequest = { type: 'run', left, right, sampleRate, device, step: speed === 'turbo' ? 0.75 : speed === 'fast' ? 0.5 : 0.25, partSeconds: caps.platform === 'desktop' ? 120 : 45 }
       worker.postMessage(request, [left.buffer, right.buffer])
     })
   } finally {
