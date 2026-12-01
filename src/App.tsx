@@ -18,6 +18,7 @@ const videoFormats=['mp4','mkv','mov','avi','webm','wmv','flv','mpeg','mpg','m4v
 const isAudio=(file:File)=>file.type.startsWith('audio/')||audioFormats.includes(file.name.split('.').pop()?.toLowerCase()||'')
 const formatSize=(size:number)=>size>=1024**3?`${(size/1024**3).toFixed(2)} GB`:`${(size/1024**2).toFixed(1)} MB`
 function formatMediaDuration(seconds:number){const hours=Math.floor(seconds/3600);const minutes=Math.floor((seconds%3600)/60);const secs=Math.floor(seconds%60);return hours?`${hours}:${String(minutes).padStart(2,'0')}:${String(secs).padStart(2,'0')}`:`${minutes}:${String(secs).padStart(2,'0')}`}
+const RUN_KEY='audiox-stems-running'
 export default function App(){
  const isDesktopApp = isTauri()
  const { needRefresh: [needRefresh, setNeedRefresh], updateServiceWorker } = useRegisterSW({
@@ -47,6 +48,15 @@ export default function App(){
  useEffect(()=>{getOutputs().then(items=>setHistory(items.map(({blob,...item})=>item))).catch(()=>setNotice('Não foi possível abrir a biblioteca local neste navegador.'))},[])
  useEffect(()=>{let active=true;void detectStemsCapabilities().then(info=>{if(active)setStemsCapabilities(info)});return()=>{active=false}},[])
  useEffect(()=>{let active=true;const readStorage=async()=>{try{if(!navigator.storage?.estimate)return;const estimate=await navigator.storage.estimate();if(active)setStorageEstimate({usage:estimate.usage,quota:estimate.quota})}catch{if(active)setStorageEstimate(null)}};void readStorage();const onFocus=()=>void readStorage();window.addEventListener('focus',onFocus);return()=>{active=false;window.removeEventListener('focus',onFocus)}},[history])
+ // If the last browser separation never finished, Safari most likely closed the tab for memory: step down once.
+ useEffect(()=>{let run:{model?:string;accelerator?:string;at?:number}|null=null;try{run=JSON.parse(localStorage.getItem(RUN_KEY)||'null');localStorage.removeItem(RUN_KEY)}catch{run=null}
+  if(!run||!run.at||Date.now()-run.at>6*3600*1000)return
+  const changes:string[]=[]
+  if(run.model==='scnet-large'){setStemModel('scnet');changes.push('modelo Padrão')}
+  if(run.accelerator!=='cpu'){setStemAccelerator('cpu');changes.push('acelerador Processador (CPU)')}
+  setMode('stems')
+  setNotice(changes.length?`A última separação foi interrompida: o navegador fechou a página, provavelmente por falta de memória. Mudei para ${changes.join(' e ')}, que usa menos memória. Tente de novo.`:'A última separação foi interrompida: o navegador fechou a página, provavelmente por falta de memória. Feche outros apps e abas ou use uma faixa mais curta.')
+ },[])
  useEffect(()=>{localStorage.setItem('audiox-stem-engine',stemEngineChoice);localStorage.setItem('audiox-stem-speed',stemSpeed);localStorage.setItem('audiox-stem-model',stemModel);localStorage.setItem('audiox-stem-accel',stemAccelerator)},[stemEngineChoice,stemSpeed,stemModel,stemAccelerator])
  useEffect(()=>{if(mode!=='stems'&&!(mode==='downloader'&&downloadTask==='stems'))return;let active=true;setModelInstalled(null);void isModelInstalled(stemModel).then(installed=>{if(active)setModelInstalled(installed)});if(stemEngineChoice!=='browser')void detectStemd().then(health=>{if(active)setStemEngine(health)});return()=>{active=false}},[mode,downloadTask,stemEngineChoice,stemModel])
  useEffect(()=>{localStorage.setItem('audiox-default-format',format);localStorage.setItem('audiox-default-bitrate',bitrate);localStorage.setItem('audiox-peak-protection',String(peakProtection))},[format,bitrate,peakProtection])
@@ -70,13 +80,14 @@ export default function App(){
   if(stemEngineChoice==='auto'){setStemStage('Procurando o Stemd neste computador…');const health=await detectStemd();setStemEngine(health);engine=health?'stemd':'browser'}else engine=stemEngineChoice
   if(engine==='browser'&&!(await isModelInstalled(stemModel))){setModelInstalled(false);setStemModelPrompt(true);setMode('stems');throw new Error(`Para separar neste dispositivo, instale primeiro o modelo de IA (${formatSize(STEMS_MODELS[stemModel].sizeBytes)}). Ele é baixado uma única vez e funciona offline.`)}
   const controller=new AbortController();stemAbortRef.current=controller
+  if(engine==='browser'){try{localStorage.setItem(RUN_KEY,JSON.stringify({model:stemModel,accelerator:stemAccelerator,at:Date.now()}))}catch{/* storage unavailable */}}
   try{
    const result=await separateStems(file,{engine,format:stemFormat,speed:stemSpeed,model:stemModel,accelerator:stemAccelerator,signal:controller.signal,onProgress:(fraction,stage)=>{if(fraction!==null)setStemProgress(Math.round(fraction*100));setStemStage(stage)}})
    const savedItems:HistoryItem[]=[];const results=[] as Array<{name:string;url:string;file:File}>
    for(const output of result.stems){const saved:SavedOutput={id:crypto.randomUUID(),source:file.name,output:output.file.name,date:new Date().toISOString(),size:output.file.size,blob:output.file};await saveOutput(saved);savedItems.push({id:saved.id,source:saved.source,output:saved.output,date:saved.date,size:saved.size});results.push({name:output.name,url:URL.createObjectURL(output.file),file:output.file})}
    setHistory(old=>[...savedItems,...old].slice(0,100));setStemResults(results);setStemEngineUsed(result.detail);setStemProgress(100);setStemStage('Concluído')
    return result
-  }finally{stemAbortRef.current=null}
+  }finally{stemAbortRef.current=null;try{localStorage.removeItem(RUN_KEY)}catch{/* ignore */}}
   }finally{setStemSeparating(false)}
  }
  function reportStemError(error:unknown){if(error instanceof DOMException&&error.name==='AbortError'){setNotice('Separação cancelada. Nenhum arquivo parcial foi salvo.');setStemStage('Cancelada')}else{setNotice(error instanceof Error?error.message:'Não foi possível separar este áudio.');setStemStage('Falha')}}
