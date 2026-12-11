@@ -11,15 +11,15 @@ AUDIOX is a cross-platform audio and video workspace with one shared React + Typ
 
 ## Instalar o AUDIOX
 
-Todos os instaladores ficam na página de releases: **https://github.com/cildojuniorbt-cmd/AUDIOX/releases/latest**
+Página do produto: **https://nexusworksdigital.github.io/audiox/** · Instaladores: **https://github.com/cildojuniorbt-cmd/AUDIOX/releases/latest** (os nomes dos arquivos são fixos, então `releases/latest/download/<arquivo>` sempre baixa a versão mais recente)
 
 | Plataforma | Arquivo | Como instalar |
 |---|---|---|
 | Navegador / iPhone (app web) | https://cildojuniorbt-cmd.github.io/AUDIOX/ | No iPhone, abra no Safari → Compartilhar → **Adicionar à Tela de Início**. Funciona offline depois do primeiro uso. |
-| Windows 10/11 | `AUDIOX-x.y.z-windows-setup.exe` | Execute o instalador. Se o SmartScreen avisar, clique em **Mais informações → Executar assim mesmo** (o app ainda não tem certificado de código). |
-| Mac (chip Apple e Intel) | `AUDIOX-x.y.z-macos-universal.dmg` | Abra o DMG e arraste o AUDIOX para Aplicativos. Na primeira vez, clique com o botão direito no app → **Abrir**. Se o macOS bloquear, vá em Ajustes do Sistema → Privacidade e Segurança → **Abrir Mesmo Assim**. |
-| Android 7+ | `AUDIOX-x.y.z-android.apk` | Baixe no celular e toque no arquivo; permita **instalar apps desta fonte** quando o Android pedir. |
-| iPhone (app nativo, teste) | `AUDIOX-x.y.z.ipa` | Instale pelo **SideStore** ou **AltStore** (Apple ID gratuito; o SideStore renova sozinho a cada 7 dias com o LocalDevVPN ligado). |
+| Windows 10/11 | `AUDIOX-windows-setup.exe` | Execute o instalador. Se o SmartScreen avisar, clique em **Mais informações → Executar assim mesmo** (o app ainda não tem certificado de código). |
+| Mac (chip Apple e Intel) | `AUDIOX-macos.dmg` | Abra o DMG e arraste o AUDIOX para Aplicativos. Na primeira vez, clique com o botão direito no app → **Abrir**. Se o macOS bloquear, vá em Ajustes do Sistema → Privacidade e Segurança → **Abrir Mesmo Assim**. |
+| Android 7+ | `AUDIOX-android.apk` | Baixe no celular e toque no arquivo; permita **instalar apps desta fonte** quando o Android pedir. |
+| iPhone (app nativo, teste) | `AUDIOX-ios.ipa` | Instale pelo **SideStore** ou **AltStore** (Apple ID gratuito; o SideStore renova sozinho a cada 7 dias com o LocalDevVPN ligado). |
 
 ### Como as versões são geradas
 

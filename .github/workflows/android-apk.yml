@@ -64,11 +64,11 @@ jobs:
           VERSION=$(node -p "require('./package.json').version")
           "$BT/zipalign" -f -p 4 "$UNSIGNED" aligned.apk
           "$BT/apksigner" sign --ks release.jks --ks-pass "pass:$PASS" --key-pass "pass:$PASS" --ks-key-alias "$ALIAS" \
-            --out "AUDIOX-$VERSION-android.apk" aligned.apk
-          "$BT/apksigner" verify "AUDIOX-$VERSION-android.apk"
+            --out "AUDIOX-android.apk" aligned.apk
+          "$BT/apksigner" verify "AUDIOX-android.apk"
           rm -f release.jks
           ls -lh *.apk
-          echo "APK=AUDIOX-$VERSION-android.apk" >> "$GITHUB_ENV"
+          echo "APK=AUDIOX-android.apk" >> "$GITHUB_ENV"
       - uses: actions/upload-artifact@v4
         with:
           name: android-apk
