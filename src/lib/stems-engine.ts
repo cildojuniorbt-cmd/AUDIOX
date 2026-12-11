@@ -150,7 +150,7 @@ async function separateInBrowser(file: File, format: StemFormat, speed: StemSpee
 
   // With the native engine the worker only does pre/post-processing; keep its own runtime on the CPU path.
   // Safari on iPhone closes the page when WebGPU runs this model (seen on a real device), so iOS stays on the CPU.
-  const device: StemsWorkerRequest['device'] = native || caps.platform === 'ios' ? 'wasm' : !caps.webgpu || accelerator === 'cpu' ? 'wasm' : accelerator === 'gpu' || caps.platform !== 'ios' ? 'webgpu' : 'wasm'
+  const device: StemsWorkerRequest['device'] = native || caps.platform === 'ios' ? 'wasm' : !caps.webgpu || accelerator === 'cpu' ? 'wasm' : 'webgpu'
   if (!native && accelerator === 'gpu' && !caps.webgpu) onProgress(0.08, 'Este navegador não oferece WebGPU; usando o processador…')
   const worker = new Worker(new URL('./stems.worker.ts', import.meta.url), { type: 'module', name: 'audiox-stems' })
   let usedDevice: StemsWorkerRequest['device'] = device
