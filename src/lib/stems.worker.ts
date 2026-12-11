@@ -1,4 +1,5 @@
 import separate from '@audio/neural-separate'
+import { attachNativePort } from './neural-runtime-bridge'
 
 export type StemsWorkerRequest = {
   type: 'run'
@@ -9,6 +10,8 @@ export type StemsWorkerRequest = {
   step: number
   /** long tracks run in parts of this many seconds, crossfaded, so memory stays bounded by the part, not the track */
   partSeconds: number
+  /** present in the installed app when the native engine is available */
+  nativePort?: MessagePort
   model: 'scnet' | 'scnet-large'
 }
 
@@ -28,6 +31,7 @@ const post = (message: StemsWorkerResponse, transfer: Transferable[] = []) => sc
 scope.onmessage = async (event: MessageEvent<StemsWorkerRequest>) => {
   const request = event.data
   if (request?.type !== 'run') return
+  attachNativePort(request.nativePort ?? null)
   const { left, right, sampleRate } = request
   const frames = left.length
   const part = Math.max(20, request.partSeconds) * sampleRate
@@ -82,7 +86,7 @@ scope.onmessage = async (event: MessageEvent<StemsWorkerRequest>) => {
   }
   try {
     let device = request.device
-    post({ type: 'status', device, message: device === 'webgpu' ? 'Iniciando o motor de IA na GPU (WebGPU)…' : 'Iniciando o motor de IA no processador (WebAssembly)…' })
+    post({ type: 'status', device, message: request.nativePort ? 'Iniciando o motor nativo de IA…' : device === 'webgpu' ? 'Iniciando o motor de IA na GPU (WebGPU)…' : 'Iniciando o motor de IA no processador (WebAssembly)…' })
     let result
     try {
       result = await run(device)

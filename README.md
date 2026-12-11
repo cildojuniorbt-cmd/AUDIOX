@@ -21,6 +21,10 @@ Página do produto: **https://nexusworksdigital.github.io/audiox/** · Instalado
 | Android 7+ | `AUDIOX-android.apk` | Baixe no celular e toque no arquivo; permita **instalar apps desta fonte** quando o Android pedir. |
 | iPhone (app nativo, teste) | `AUDIOX-ios.ipa` | Instale pelo **SideStore** ou **AltStore** (Apple ID gratuito; o SideStore renova sozinho a cada 7 dias com o LocalDevVPN ligado). |
 
+### Motor de Stems nativo (apps instalados)
+
+Nos apps de **Windows**, **Mac com chip Apple** e **Android 64-bit**, a separação usa o ONNX Runtime nativo (`src-tauri/src/native_ai_engine.rs`, crate `ort`) com todos os núcleos do processador e o acelerador da plataforma: DirectML no Windows, CoreML (GPU e Neural Engine) no Mac e NNAPI no Android. O pré e pós-processamento continuam em `@audio/neural-separate`, dentro do worker; só as execuções do modelo passam, por uma ponte `MessagePort` → comandos Tauri, para o motor nativo (`src/lib/neural-runtime-bridge.ts`). O resultado é idêntico ao do navegador; o teste numa VM de 2 núcleos sem GPU mediu 3,2 s por segmento contra 22 s no navegador. Mac Intel, Android 32-bit, iPhone e o app web continuam no motor do navegador.
+
 ### Como as versões são geradas
 
 Ao criar uma tag `vX.Y.Z`, o GitHub Actions gera e anexa à release dessa tag: o instalador do Windows (`desktop-packages.yml`), o DMG universal do Mac, assinado ad-hoc, o APK Android (`android-apk.yml`) e o IPA sem assinatura (`ios-ipa.yml`). Cada push na `main` publica o app web (`deploy-pages.yml`) e atualiza a pré-release `ios-latest`.
