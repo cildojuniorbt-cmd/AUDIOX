@@ -45,12 +45,16 @@ jobs:
         shell: pwsh
         run: |
           npm run build
+          # tauri-build requires bundle resources to exist before compiling; the real DLL only arrives with the
+          # ort download during this build, so start from a placeholder and replace it afterwards.
+          New-Item -ItemType Directory -Force src-tauri/target/release | Out-Null
+          if (-not (Test-Path src-tauri/target/release/DirectML.dll)) { New-Item -ItemType File src-tauri/target/release/DirectML.dll | Out-Null }
           Push-Location src-tauri
           cargo build --release --features tauri/custom-protocol
           Pop-Location
           $dll = Get-ChildItem -Path "$env:ORT_CACHE_DIR" -Recurse -Filter DirectML.dll | Select-Object -First 1
           if (-not $dll) { throw "DirectML.dll not found in $env:ORT_CACHE_DIR" }
-          Copy-Item $dll.FullName src-tauri/target/release/DirectML.dll
+          Copy-Item -Force $dll.FullName src-tauri/target/release/DirectML.dll
           Get-Item src-tauri/target/release/DirectML.dll
       - name: Build desktop package
         run: npx tauri build ${{ matrix.args }}
