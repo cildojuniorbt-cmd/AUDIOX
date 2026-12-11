@@ -142,13 +142,15 @@ async function separateInBrowser(file: File, format: StemFormat, speed: StemSpee
   if (signal?.aborted) throw abortError()
   const seconds = left.length / sampleRate
   const native = await nativeAi()
+  if (caps.platform === 'ios' && model === 'scnet-large') model = 'scnet'
   const limit = native ? 20 * 60 : browserLimitSeconds(caps.platform)
   if (seconds > limit) {
     throw new Error(`Esta faixa tem ${Math.ceil(seconds / 60)} min. Neste dispositivo, o motor de IA aceita até ${limit / 60} min por vez para não esgotar a memória. Corte a faixa ou use o Stemd no computador.`)
   }
 
   // With the native engine the worker only does pre/post-processing; keep its own runtime on the CPU path.
-  const device: StemsWorkerRequest['device'] = native ? 'wasm' : !caps.webgpu || accelerator === 'cpu' ? 'wasm' : accelerator === 'gpu' || caps.platform !== 'ios' ? 'webgpu' : 'wasm'
+  // Safari on iPhone closes the page when WebGPU runs this model (seen on a real device), so iOS stays on the CPU.
+  const device: StemsWorkerRequest['device'] = native || caps.platform === 'ios' ? 'wasm' : !caps.webgpu || accelerator === 'cpu' ? 'wasm' : accelerator === 'gpu' || caps.platform !== 'ios' ? 'webgpu' : 'wasm'
   if (!native && accelerator === 'gpu' && !caps.webgpu) onProgress(0.08, 'Este navegador não oferece WebGPU; usando o processador…')
   const worker = new Worker(new URL('./stems.worker.ts', import.meta.url), { type: 'module', name: 'audiox-stems' })
   let usedDevice: StemsWorkerRequest['device'] = device
@@ -198,7 +200,7 @@ async function separateInBrowser(file: File, format: StemFormat, speed: StemSpee
       }
       if (channel) serveNative(channel.port1, name => { nativeAccelerator = name; onProgress(lastFraction, `Motor nativo ativo · ${name}`) })
       onProgress(0.1, native ? `Carregando o modelo no motor nativo (${native.accelerator})…` : 'Carregando o modelo de IA…')
-      const request: StemsWorkerRequest = { type: 'run', left, right, sampleRate, device, step: speed === 'turbo' ? 0.75 : speed === 'fast' ? 0.5 : 0.25, model, partSeconds: caps.platform === 'desktop' ? 120 : 45, nativePort: channel?.port2 }
+      const request: StemsWorkerRequest = { type: 'run', left, right, sampleRate, device, step: speed === 'turbo' ? 0.75 : speed === 'fast' ? 0.5 : 0.25, model, partSeconds: caps.platform === 'desktop' ? 120 : caps.platform === 'ios' ? 30 : 45, nativePort: channel?.port2 }
       worker.postMessage(request, channel ? [left.buffer, right.buffer, channel.port2] : [left.buffer, right.buffer])
     })
   } finally {
