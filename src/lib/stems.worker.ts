@@ -86,7 +86,7 @@ scope.onmessage = async (event: MessageEvent<StemsWorkerRequest>) => {
   }
   try {
     let device = request.device
-    post({ type: 'status', device, message: device === 'webgpu' ? 'Iniciando o motor de IA na GPU (WebGPU)…' : 'Iniciando o motor de IA no processador (WebAssembly)…' })
+    post({ type: 'status', device, message: request.nativePort ? 'Iniciando o motor nativo de IA…' : device === 'webgpu' ? 'Iniciando o motor de IA na GPU (WebGPU)…' : 'Iniciando o motor de IA no processador (WebAssembly)…' })
     let result
     try {
       result = await run(device)
