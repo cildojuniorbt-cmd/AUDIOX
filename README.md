@@ -9,7 +9,27 @@ AUDIOX is a cross-platform audio and video workspace with one shared React + Typ
 - Windows: Tauri 2 desktop application, packaged as an NSIS `.exe`.
 - macOS: Tauri 2 desktop application, packaged as a `.dmg`.
 
-## Current implementation (v0.3.0)
+## Instalar o AUDIOX
+
+Todos os instaladores ficam na página de releases: **https://github.com/cildojuniorbt-cmd/AUDIOX/releases/latest**
+
+| Plataforma | Arquivo | Como instalar |
+|---|---|---|
+| Navegador / iPhone (app web) | https://cildojuniorbt-cmd.github.io/AUDIOX/ | No iPhone, abra no Safari → Compartilhar → **Adicionar à Tela de Início**. Funciona offline depois do primeiro uso. |
+| Windows 10/11 | `AUDIOX-x.y.z-windows-setup.exe` | Execute o instalador. Se o SmartScreen avisar, clique em **Mais informações → Executar assim mesmo** (o app ainda não tem certificado de código). |
+| Mac (chip Apple e Intel) | `AUDIOX-x.y.z-macos-universal.dmg` | Abra o DMG e arraste o AUDIOX para Aplicativos. Na primeira vez, clique com o botão direito no app → **Abrir**. Se o macOS bloquear, vá em Ajustes do Sistema → Privacidade e Segurança → **Abrir Mesmo Assim**. |
+| Android 7+ | `AUDIOX-x.y.z-android.apk` | Baixe no celular e toque no arquivo; permita **instalar apps desta fonte** quando o Android pedir. |
+| iPhone (app nativo, teste) | `AUDIOX-x.y.z.ipa` | Instale pelo **SideStore** ou **AltStore** (Apple ID gratuito; o SideStore renova sozinho a cada 7 dias com o LocalDevVPN ligado). |
+
+### Como as versões são geradas
+
+Ao criar uma tag `vX.Y.Z`, o GitHub Actions gera e anexa à release dessa tag: o instalador do Windows (`desktop-packages.yml`), o DMG universal do Mac, assinado ad-hoc, o APK Android (`android-apk.yml`) e o IPA sem assinatura (`ios-ipa.yml`). Cada push na `main` publica o app web (`deploy-pages.yml`) e atualiza a pré-release `ios-latest`.
+
+**Chave do Android:** para que cada APK novo instale por cima do anterior, cadastre em *Settings → Secrets and variables → Actions* os segredos `ANDROID_KEYSTORE_BASE64` (o keystore em base64), `ANDROID_KEYSTORE_PASSWORD` e `ANDROID_KEY_ALIAS`. Sem eles, o CI assina com uma chave temporária e é preciso desinstalar a versão anterior antes de instalar a nova.
+
+**Assinatura oficial (futuro):** com a conta Apple Developer, o Mac passa a ter notarização e o iPhone pode ir para TestFlight/App Store; um certificado de assinatura de código remove o aviso do SmartScreen no Windows.
+
+## Current implementation (v0.3.5)
 - **Converter:** local FFmpeg.wasm conversion, multi-file queue with pause/resume/cancel, quick profiles, explicit MP3 (LAME) and WAV (PCM 16-bit) encoders, codec diagnostics.
 - **Video framing:** optional aspect ratio (16:9, 9:16, 1:1, 4:5, 4:3, 3:4), blurred-background/crop/letterbox fit and rotation. The default is *Original*, so plain conversions keep the source framing.
 - **Downloader:** direct authorized media links (subject to the origin's CORS), provider/stream recognition, original saved to the Library, then converted or separated.
