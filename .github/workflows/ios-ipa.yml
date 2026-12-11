@@ -61,9 +61,9 @@ jobs:
           echo "app=$APP"
           mkdir -p Payload && cp -R "$APP" Payload/
           VERSION=$(node -p "require('./package.json').version")
-          zip -qry "AUDIOX-$VERSION.ipa" Payload
+          zip -qry "AUDIOX-ios.ipa" Payload
           ls -lh *.ipa
-          echo "IPA=AUDIOX-$VERSION.ipa" >> "$GITHUB_ENV"
+          echo "IPA=AUDIOX-ios.ipa" >> "$GITHUB_ENV"
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
       - uses: actions/upload-artifact@v4
         with:
