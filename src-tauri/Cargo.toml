@@ -1,6 +1,6 @@
 [package]
 name = "audiox"
-version = "0.3.4"
+version = "0.3.5"
 description = "AUDIOX desktop application"
 authors = ["NEXUS"]
 edition = "2021"
