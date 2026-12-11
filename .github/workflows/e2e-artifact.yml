@@ -1,0 +1,27 @@
+name: TEMP e2e artifact
+on:
+  push:
+    branches: [feat/native-stems-engine]
+permissions:
+  contents: write
+jobs:
+  artifact:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install
+      - run: npm run build
+      - run: |
+          curl -sSL -o dist/scnet.int8.onnx https://huggingface.co/audiojs/scnet/resolve/e71bcdb42bce1d62b7fae25ba90fcbcf90f73f46/scnet.int8.onnx
+          curl -sSL -o dist/scnet-large.int8.onnx https://huggingface.co/audiojs/scnet-large/resolve/95f22d9e68f6cab78aef358f1a0de248d4edf805/scnet-large.int8.onnx
+          ls -l dist/*.onnx
+      - name: Publish build to temp branch
+        run: |
+          cd dist
+          git init -q -b e2e-build
+          git config user.name ci && git config user.email ci@example.com
+          git add -A && git commit -qm "e2e build ${GITHUB_SHA}"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" e2e-build

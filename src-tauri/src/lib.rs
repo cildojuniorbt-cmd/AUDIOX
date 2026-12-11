@@ -1,4 +1,5 @@
 mod native_ai;
+mod native_ai_engine;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {

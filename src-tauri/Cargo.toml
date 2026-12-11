@@ -29,3 +29,6 @@ ort = { version = "=2.0.0-rc.13", features = ["coreml"] }
 
 [target.'cfg(all(target_os = "android", target_arch = "aarch64"))'.dependencies]
 ort = { version = "=2.0.0-rc.13", features = ["nnapi"] }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(audiox_native_test)"] }
