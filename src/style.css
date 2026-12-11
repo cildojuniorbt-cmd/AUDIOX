@@ -392,3 +392,4 @@
 .stems-cancel{align-self:center;border-color:#6b3a3a;color:#f0a0a0;background:#2b1717}
 .stem-result audio{width:100%;height:36px}
 select:disabled{opacity:.55;cursor:not-allowed}
+.install-card{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;margin-bottom:18px;padding:14px 16px;border:1px solid #285264;border-radius:12px;background:#0e2633}.install-card b{display:block;color:#e6f4f7}.install-card small{color:#9fb8c2}.install-card a{text-decoration:none;white-space:nowrap}
