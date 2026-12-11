@@ -25,6 +25,9 @@ jobs:
             args: '--target universal-apple-darwin'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
+    env:
+      # Where the ort crate keeps its prebuilt ONNX Runtime, so the DirectML DLL can be found and shipped.
+      ORT_CACHE_DIR: ${{ github.workspace }}/ort-cache
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -37,6 +40,18 @@ jobs:
         run: npm install
       - name: Generate platform icons
         run: npx tauri icon src-tauri/icons/app.svg
+      - name: Ship DirectML.dll next to the app (Windows native AI engine)
+        if: matrix.platform == 'Windows'
+        shell: pwsh
+        run: |
+          npm run build
+          Push-Location src-tauri
+          cargo build --release --features tauri/custom-protocol
+          Pop-Location
+          $dll = Get-ChildItem -Path "$env:ORT_CACHE_DIR" -Recurse -Filter DirectML.dll | Select-Object -First 1
+          if (-not $dll) { throw "DirectML.dll not found in $env:ORT_CACHE_DIR" }
+          Copy-Item $dll.FullName src-tauri/target/release/DirectML.dll
+          Get-Item src-tauri/target/release/DirectML.dll
       - name: Build desktop package
         run: npx tauri build ${{ matrix.args }}
       - name: Collect installer
