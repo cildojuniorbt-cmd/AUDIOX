@@ -2,6 +2,7 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 
 const appVersion: string = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version
 const buildId = process.env.GITHUB_SHA?.slice(0, 7) || 'local'
@@ -12,7 +13,15 @@ export default defineConfig({
     __APP_VERSION__: JSON.stringify(appVersion),
     __APP_BUILD__: JSON.stringify(buildId)
   },
-  optimizeDeps: { exclude: ['@ffmpeg/ffmpeg', '@ffmpeg/util', 'onnxruntime-web'] },
+  optimizeDeps: { exclude: ['@ffmpeg/ffmpeg', '@ffmpeg/util', 'onnxruntime-web', '@audio/neural-separate', '@audio/neural-runtime'] },
+  resolve: {
+    alias: [
+      // The stems pipeline imports '@audio/neural-runtime'; route it through the bridge that can hand model runs to the
+      // installed app's native engine. The bridge reaches the real runtime under its own name.
+      { find: /^@audio\/neural-runtime$/, replacement: fileURLToPath(new URL('./src/lib/neural-runtime-bridge.ts', import.meta.url)) },
+      { find: /^audiox-neural-runtime-base$/, replacement: fileURLToPath(new URL('./node_modules/@audio/neural-runtime/runtime.js', import.meta.url)) }
+    ]
+  },
   // ONNX Runtime Web uses modern syntax (top-level await); Safari 15+/Chrome 89+ support it.
   build: { target: 'es2022' },
   // The stems worker loads ONNX Runtime with dynamic imports, which need an ES module worker.

@@ -1,6 +1,6 @@
 [package]
 name = "audiox"
-version = "0.3.5"
+version = "0.4.0"
 description = "AUDIOX desktop application"
 authors = ["NEXUS"]
 edition = "2021"
@@ -18,3 +18,14 @@ tauri-plugin-dialog = "2"
 tauri-plugin-fs = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+# Native ONNX Runtime for the stems model (see src/native_ai.rs). pyke's prebuilt, statically linked binaries exist
+# for these targets only; everything else (Intel Mac, 32-bit Android, iOS) keeps the in-app browser engine.
+[target.'cfg(all(target_os = "windows", target_arch = "x86_64"))'.dependencies]
+ort = { version = "=2.0.0-rc.13", features = ["directml"] }
+
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
+ort = { version = "=2.0.0-rc.13", features = ["coreml"] }
+
+[target.'cfg(all(target_os = "android", target_arch = "aarch64"))'.dependencies]
+ort = { version = "=2.0.0-rc.13", features = ["nnapi"] }
