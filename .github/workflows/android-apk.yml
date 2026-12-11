@@ -3,6 +3,7 @@ name: AUDIOX Android APK
 on:
   workflow_dispatch:
   push:
+    branches: [release/all-platforms]  # TEMP: remove before merging
     tags:
       - 'v*'
 
