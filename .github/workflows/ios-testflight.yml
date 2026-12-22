@@ -20,7 +20,7 @@ env:
 
 jobs:
   testflight:
-    runs-on: macos-15
+    runs-on: macos-15-intel  # a fila dos Macs arm64 do GitHub está lotada
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
