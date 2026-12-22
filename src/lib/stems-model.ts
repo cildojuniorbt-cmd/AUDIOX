@@ -1,4 +1,5 @@
 import { models, REVISIONS } from '@audio/neural-separate'
+import { deleteModelFile, hasModelFile, writeModelFile } from './model-store'
 
 /**
  * The browser separation model: SCNet (Tong et al., ICASSP 2024), int8 ONNX export by audiojs.
@@ -28,12 +29,9 @@ export const STEMS_MODELS: Record<StemsModelId, StemsModelInfo> = {
 }
 export const STEMS_MODEL = STEMS_MODELS.scnet
 
-const CACHE_NAME = 'audio-neural'
 export async function isModelInstalled(id: StemsModelId = 'scnet'): Promise<boolean> {
-  if (typeof caches === 'undefined') return false
   try {
-    const cache = await caches.open(CACHE_NAME)
-    return !!(await cache.match(STEMS_MODELS[id].url))
+    return await hasModelFile(STEMS_MODELS[id].url)
   } catch {
     return false
   }
@@ -47,7 +45,6 @@ async function sha256Hex(bytes: Uint8Array): Promise<string> {
 /** Downloads the model with real progress, refuses it unless the SHA-256 matches, then stores it for offline use. */
 export async function installModel(id: StemsModelId, onProgress: (fraction: number | null) => void, signal?: AbortSignal): Promise<void> {
   const STEMS_MODEL = STEMS_MODELS[id]
-  if (typeof caches === 'undefined') throw new Error('Este navegador não oferece armazenamento de cache para guardar o modelo. Tente outro navegador ou desative a navegação privada.')
   try { await navigator.storage?.persist?.() } catch { /* optional */ }
   let response: Response
   try {
@@ -78,9 +75,8 @@ export async function installModel(id: StemsModelId, onProgress: (fraction: numb
   onProgress(null)
   const hash = await sha256Hex(file)
   if (hash !== STEMS_MODEL.sha256) throw new Error('O arquivo do modelo chegou incompleto ou alterado (SHA-256 não confere). Nada foi instalado; tente novamente.')
-  const cache = await caches.open(CACHE_NAME)
   try {
-    await cache.put(STEMS_MODEL.url, new Response(file.slice(), { headers: { 'Content-Type': 'application/octet-stream', 'Content-Length': String(file.length) } }))
+    await writeModelFile(STEMS_MODEL.url, file)
   } catch {
     throw new Error('O navegador não tem espaço disponível para guardar o modelo. Libere espaço e tente novamente.')
   }
@@ -88,8 +84,5 @@ export async function installModel(id: StemsModelId, onProgress: (fraction: numb
 }
 
 export async function removeModel(id: StemsModelId): Promise<void> {
-  const STEMS_MODEL = STEMS_MODELS[id]
-  if (typeof caches === 'undefined') return
-  const cache = await caches.open(CACHE_NAME)
-  await cache.delete(STEMS_MODEL.url)
+  await deleteModelFile(STEMS_MODELS[id].url)
 }

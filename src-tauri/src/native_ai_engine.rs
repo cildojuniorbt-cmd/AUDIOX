@@ -3,7 +3,8 @@
 //! The web app runs the same model through onnxruntime-web, on one CPU thread or WebGPU. Inside the installed app the
 //! JavaScript side (@audio/neural-separate) keeps doing the audio pre/post-processing and only hands each model run to
 //! this module, which uses every CPU core plus the platform accelerator: DirectML on Windows, CoreML (GPU and Neural
-//! Engine) on Apple Silicon Macs and NNAPI on 64-bit Android. Other targets report `available: false` and the app
+//! Engine) on Apple Silicon Macs and iPhones and NNAPI on 64-bit Android. Phones default to the CPU: accelerators
+//! there are opt-in, because drivers vary and compiling the model for them costs memory. Other targets report `available: false` and the app
 //! stays on the browser engine.
 //!
 //! This file has no Tauri dependency so it can be tested on its own (see .github/workflows/ci.yml).
@@ -35,7 +36,13 @@ pub struct LoadedModel {
 }
 
 pub fn threads() -> usize {
-    std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(1, 8)
+    let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
+    if cfg!(any(target_os = "android", target_os = "ios")) {
+        // Phones mix fast and slow cores; a run waits for its slowest thread, so use about as many as the fast ones.
+        (cores / 2).clamp(2, 4)
+    } else {
+        cores.clamp(1, 8)
+    }
 }
 
 pub fn split_body(body: &[u8]) -> Result<(Vec<TensorMeta>, &[u8]), String> {
@@ -67,7 +74,7 @@ pub fn join_body(meta: &[TensorMeta], data: &[Vec<f32>]) -> Result<Vec<u8>, Stri
 #[cfg(any(
     all(target_os = "windows", target_arch = "x86_64"),
     all(target_os = "macos", target_arch = "aarch64"),
-    all(target_os = "android", target_arch = "aarch64"),
+    all(any(target_os = "android", target_os = "ios"), target_arch = "aarch64"),
     audiox_native_test
 ))]
 pub mod engine {
@@ -82,11 +89,11 @@ pub mod engine {
 
     #[cfg(target_os = "windows")]
     pub const ACCELERATOR: &str = "DirectML";
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
     pub const ACCELERATOR: &str = "CoreML";
     #[cfg(target_os = "android")]
     pub const ACCELERATOR: &str = "NNAPI";
-    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "android")))]
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "ios", target_os = "android")))]
     pub const ACCELERATOR: &str = "CPU";
 
     #[derive(Default, Clone)]
@@ -99,7 +106,7 @@ pub mod engine {
         let _ = &cache_dir;
         #[cfg(target_os = "windows")]
         return vec![ort::ep::DirectML::default().build()];
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
         {
             let mut coreml = ort::ep::CoreML::default()
                 .with_model_format(ort::ep::coreml::ModelFormat::MLProgram)
@@ -111,7 +118,7 @@ pub mod engine {
         }
         #[cfg(target_os = "android")]
         return vec![ort::ep::NNAPI::default().build()];
-        #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "android")))]
+        #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "ios", target_os = "android")))]
         return Vec::new();
     }
 
@@ -129,11 +136,12 @@ pub mod engine {
     }
 
     impl Engine {
-        pub fn load(&self, bytes: Vec<u8>, cache_dir: Option<String>) -> Result<LoadedModel, String> {
-            // Accelerator first; if it rejects the model, CPU with all cores is still several times the browser.
-            let (session, accelerator) = match build_session(&bytes, true, cache_dir) {
-                Ok(session) => (session, format!("{ACCELERATOR} + CPU")),
-                Err(_) => (build_session(&bytes, false, None)?, "CPU".to_string()),
+        pub fn load(&self, bytes: Vec<u8>, accelerated: bool, cache_dir: Option<String>) -> Result<LoadedModel, String> {
+            // With an accelerator that rejects the model, the CPU is still several times faster than the browser.
+            let attempt = if accelerated { build_session(&bytes, true, cache_dir).ok() } else { None };
+            let (session, accelerator) = match attempt {
+                Some(session) => (session, format!("{ACCELERATOR} + CPU")),
+                None => (build_session(&bytes, false, None)?, "CPU".to_string()),
             };
             let inputs = session.inputs().iter().map(|i| i.name().to_string()).collect();
             let outputs = session.outputs().iter().map(|o| o.name().to_string()).collect();
@@ -188,7 +196,7 @@ pub mod engine {
 #[cfg(not(any(
     all(target_os = "windows", target_arch = "x86_64"),
     all(target_os = "macos", target_arch = "aarch64"),
-    all(target_os = "android", target_arch = "aarch64"),
+    all(any(target_os = "android", target_os = "ios"), target_arch = "aarch64"),
     audiox_native_test
 )))]
 pub mod engine {
@@ -200,7 +208,7 @@ pub mod engine {
     pub struct Engine;
 
     impl Engine {
-        pub fn load(&self, _bytes: Vec<u8>, _cache_dir: Option<String>) -> Result<LoadedModel, String> {
+        pub fn load(&self, _bytes: Vec<u8>, _accelerated: bool, _cache_dir: Option<String>) -> Result<LoadedModel, String> {
             Err("motor nativo indisponível nesta plataforma".into())
         }
         pub fn run(&self, _id: u32, _body: &[u8]) -> Result<Vec<u8>, String> {

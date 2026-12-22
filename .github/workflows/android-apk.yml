@@ -47,7 +47,8 @@ jobs:
           mkdir -p "$DEST" && cp "$LIB" "$DEST/"
           ls -l "$DEST"
       - name: Build the APK (ARM 64-bit and 32-bit phones)
-        run: npx tauri android build --apk --target aarch64 --target armv7
+        # Package servers sometimes answer 429; what was already built is reused on the next try.
+        run: for i in 1 2 3; do npx tauri android build --apk --target aarch64 --target armv7 && exit 0; sleep 60; done; exit 1
       - name: Sign the APK
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
