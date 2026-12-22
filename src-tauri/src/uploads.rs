@@ -84,8 +84,19 @@ pub async fn save_file(
     .map_err(|e| e.to_string())?
 }
 
-/// Prints a line for the automated device test (see .github/workflows/mobile-smoke.yml).
+/// Reports a line of the automated device test (see .github/workflows/mobile-smoke.yml); does nothing in regular builds.
 #[tauri::command]
-pub fn selftest_log(line: String) {
+pub fn selftest_log(app: tauri::AppHandle, line: String) {
+    use tauri::Manager;
+    if option_env!("VITE_SELFTEST").is_none() {
+        return;
+    }
     println!("AUDIOX-SELFTEST {line}");
+    // iOS sends stdout to the system log, so the simulator test reads this file instead.
+    if let Ok(dir) = app.path().app_cache_dir() {
+        let _ = std::fs::create_dir_all(&dir);
+        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("selftest.txt")) {
+            let _ = writeln!(file, "AUDIOX-SELFTEST {line}");
+        }
+    }
 }
