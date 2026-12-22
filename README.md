@@ -23,7 +23,13 @@ Página do produto: **https://nexusworksdigital.github.io/audiox/** · Instalado
 
 ### Motor de Stems nativo (apps instalados)
 
-Nos apps de **Windows**, **Mac com chip Apple** e **Android 64-bit**, a separação usa o ONNX Runtime nativo (`src-tauri/src/native_ai_engine.rs`, crate `ort`) com todos os núcleos do processador e o acelerador da plataforma: DirectML no Windows, CoreML (GPU e Neural Engine) no Mac e NNAPI no Android. O pré e pós-processamento continuam em `@audio/neural-separate`, dentro do worker; só as execuções do modelo passam, por uma ponte `MessagePort` → comandos Tauri, para o motor nativo (`src/lib/neural-runtime-bridge.ts`). O resultado é idêntico ao do navegador; o teste numa VM de 2 núcleos sem GPU mediu 3,2 s por segmento contra 22 s no navegador. Mac Intel, Android 32-bit, iPhone e o app web continuam no motor do navegador.
+Nos apps de **Windows**, **Mac com chip Apple**, **Android 64-bit** e **iPhone**, a separação usa o ONNX Runtime nativo (`src-tauri/src/native_ai_engine.rs`, crate `ort`) com todos os núcleos do processador e o acelerador da plataforma: DirectML no Windows, CoreML (GPU e Neural Engine) no Mac. No celular o padrão é o processador; o chip acelerador (CoreML no iPhone, NNAPI no Android) é uma opção experimental na aba Stems. O pré e pós-processamento continuam em `@audio/neural-separate`, dentro do worker; só as execuções do modelo passam, por uma ponte `MessagePort` → comandos Tauri, para o motor nativo (`src/lib/neural-runtime-bridge.ts`). O resultado é idêntico ao do navegador; o teste numa VM de 2 núcleos sem GPU mediu 3,2 s por segmento contra 22 s no navegador. Mac Intel, Android 32-bit e o app web continuam no motor do navegador.
+
+### Particularidades dos apps
+
+- **Android:** o WebView não entrega corpos binários ao Rust, então os dados vão em pedaços base64 (`src/lib/app-bridge.ts` → `upload_chunk`, em `src-tauri/src/uploads.rs`).
+- **Baixar:** nos apps instalados, os links de download abrem a janela "Salvar" do sistema (`save_file`).
+- **Teste em celular virtual:** `mobile-smoke.yml` instala o app num Android e num iPhone virtuais, separa uma música dentro dele e, no Android, confere o arquivo salvo.
 
 ### Como as versões são geradas
 
@@ -33,7 +39,7 @@ Ao criar uma tag `vX.Y.Z`, o GitHub Actions gera e anexa à release dessa tag: o
 
 **Assinatura oficial (futuro):** com a conta Apple Developer, o Mac passa a ter notarização e o iPhone pode ir para TestFlight/App Store; um certificado de assinatura de código remove o aviso do SmartScreen no Windows.
 
-## Current implementation (v0.3.5)
+## Current implementation (v0.5.0)
 - **Converter:** local FFmpeg.wasm conversion, multi-file queue with pause/resume/cancel, quick profiles, explicit MP3 (LAME) and WAV (PCM 16-bit) encoders, codec diagnostics.
 - **Video framing:** optional aspect ratio (16:9, 9:16, 1:1, 4:5, 4:3, 3:4), blurred-background/crop/letterbox fit and rotation. The default is *Original*, so plain conversions keep the source framing.
 - **Downloader:** direct authorized media links (subject to the origin's CORS), provider/stream recognition, original saved to the Library, then converted or separated.
