@@ -1,0 +1,111 @@
+name: iOS TestFlight (App Store Connect)
+
+# Gera o app do iPhone assinado para a App Store e envia ao TestFlight.
+# Identificador na Apple: com.nexusworksdigital.audiox (src-tauri/tauri.ios.conf.json).
+# Precisa do segredo ASC_PRIVATE_KEY (conteúdo do AuthKey_D5WPUCJ749.p8).
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, testflight]
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+env:
+  ASC_KEY_ID: D5WPUCJ749
+  ASC_ISSUER_ID: 26571203-03ea-4a27-8548-e5236427557b
+  TEAM_ID: Y3VD3PL78M
+  BUNDLE_ID: com.nexusworksdigital.audiox
+
+jobs:
+  testflight:
+    runs-on: macos-15
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - name: Chave da App Store Connect
+        env:
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+        run: |
+          if [ -z "$ASC_PRIVATE_KEY" ]; then
+            echo "::error title=Falta o segredo ASC_PRIVATE_KEY::Cadastre em Settings > Secrets and variables > Actions o conteúdo do arquivo AuthKey_${ASC_KEY_ID}.p8."
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/asc"
+          KP="$RUNNER_TEMP/asc/AuthKey_$ASC_KEY_ID.p8"
+          printf '%s\n' "$ASC_PRIVATE_KEY" > "$KP"
+          echo "ASC_KEY_PATH=$KP" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+      - name: Dependências
+        run: npm install
+      - name: Ícones do app
+        run: npx tauri icon src-tauri/icons/app.svg
+      - name: Projeto do Xcode
+        run: npx tauri ios init --ci
+      - name: App web
+        run: npm run build
+      - name: Biblioteca Rust para iPhone
+        working-directory: src-tauri
+        run: |
+          cargo build --release --lib --target aarch64-apple-ios --features tauri/custom-protocol
+          mkdir -p gen/apple/Externals/arm64/release
+          cp target/aarch64-apple-ios/release/libaudiox_lib.a gen/apple/Externals/arm64/release/libapp.a
+      - name: Arquivar (sem assinar; a assinatura de App Store é feita no envio)
+        run: |
+          PROJECT=$(ls -d src-tauri/gen/apple/*.xcodeproj | head -1)
+          python3 - "$PROJECT/project.pbxproj" <<'PY'
+          import re, sys
+          path = sys.argv[1]
+          text = open(path).read()
+          text, n = re.subn(r'shellScript = "(?:[^"\\]|\\.)*?tauri ios xcode-script(?:[^"\\]|\\.)*";', 'shellScript = "echo Rust library prebuilt by CI";', text)
+          assert n >= 1, 'fase Build Rust Code não encontrada'
+          open(path, 'w').write(text)
+          PY
+          grep -m1 "PRODUCT_BUNDLE_IDENTIFIER = " "$PROJECT/project.pbxproj"
+          SCHEME=$(xcodebuild -list -project "$PROJECT" | awk '/Schemes:/{getline; gsub(/^ +/,""); print; exit}')
+          xcodebuild -project "$PROJECT" -scheme "$SCHEME" -configuration release -sdk iphoneos \
+            -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/AUDIOX.xcarchive" \
+            DEVELOPMENT_TEAM="$TEAM_ID" PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE_ID" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            OTHER_LDFLAGS='$(inherited) -framework CoreML -framework Accelerate -framework Foundation -lc++' \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=YES archive
+      - name: Número da build, criptografia e ícone sem transparência
+        run: |
+          APP=$(ls -d "$RUNNER_TEMP"/AUDIOX.xcarchive/Products/Applications/*.app | head -1)
+          PL="$APP/Info.plist"
+          VERSION=$(node -p "require('./package.json').version")
+          NUM=$(( ( $(date -u +%s) - 1767225600 ) / 60 ))   # minutos desde 01/01/2026: sempre cresce
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "$PL"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $NUM" "$PL"
+          /usr/libexec/PlistBuddy -c "Add :ITSAppUsesNonExemptEncryption bool false" "$PL" 2>/dev/null || \
+            /usr/libexec/PlistBuddy -c "Set :ITSAppUsesNonExemptEncryption false" "$PL"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$PL"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "BUILD_NUM=$NUM" >> "$GITHUB_ENV"
+      - name: Enviar para o TestFlight
+        run: |
+          cat > "$RUNNER_TEMP/ExportOptions.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>teamID</key><string>$TEAM_ID</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+          </dict></plist>
+          PLIST
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/AUDIOX.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" -exportPath "$RUNNER_TEMP/export" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$ASC_KEY_PATH" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+          echo "::notice title=Enviado::AUDIOX $VERSION (build $BUILD_NUM) enviado ao App Store Connect. Aparece no TestFlight em 10 a 30 minutos."
+      - name: Apagar a chave
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/asc"
