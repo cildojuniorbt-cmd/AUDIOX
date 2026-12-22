@@ -54,7 +54,7 @@ jobs:
           SCHEME=$(xcodebuild -list -project "$PROJECT" | awk '/Schemes:/{getline; gsub(/^ +/,""); print; exit}')
           xcodebuild -project "$PROJECT" -scheme "$SCHEME" -configuration release -sdk iphoneos \
             -destination 'generic/platform=iOS' -derivedDataPath build/ios \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" ARCHS=arm64 ONLY_ACTIVE_ARCH=YES build
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" OTHER_LDFLAGS='$(inherited) -framework CoreML -framework Accelerate -framework Foundation -lc++' ARCHS=arm64 ONLY_ACTIVE_ARCH=YES build
       - name: Package IPA
         run: |
           APP=$(find build/ios/Build/Products -maxdepth 2 -name '*.app' -type d | head -1)

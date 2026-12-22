@@ -3,6 +3,7 @@ import { convertMedia, decodeAudioToFloat32, decodeAudioToPcm } from './ffmpeg'
 import { detectStemsCapabilities, type StemsPlatform } from './stems-capabilities'
 import type { StemsWorkerRequest, StemsWorkerResponse } from './stems.worker'
 import { invoke, isTauri } from '@tauri-apps/api/core'
+import { invokeBinary } from './app-bridge'
 import { STEMS_MODELS, type StemsModelId } from './stems-model'
 
 /** auto: the Stemd desktop engine when it answers on this computer, otherwise the in-browser engine. */
@@ -16,7 +17,7 @@ export type StemRunResult = { engine: 'stemd' | 'browser'; detail: string; stems
 
 export type NativeAiInfo = { available: boolean; accelerator: string; threads: number }
 let nativeInfo: Promise<NativeAiInfo | null> | null = null
-/** The installed apps (Windows, Apple Silicon Mac, 64-bit Android) run the model natively; elsewhere this is null. */
+/** The installed apps (Windows, Apple Silicon Mac, iPhone, 64-bit Android) run the model natively; elsewhere this is null. */
 export function nativeAi(): Promise<NativeAiInfo | null> {
   nativeInfo ??= (async () => {
     if (!isTauri()) return null
@@ -30,29 +31,33 @@ export function nativeAi(): Promise<NativeAiInfo | null> {
   return nativeInfo
 }
 
-/** Main-thread end of the worker's native bridge: answers load/run/free with the app's native commands. */
-function serveNative(port: MessagePort, onAccelerator: (name: string) => void) {
-  port.onmessage = async (event: MessageEvent<{ seq: number; op: string; bytes?: Uint8Array; id?: number; body?: Uint8Array }>) => {
+/** Main-thread end of the worker's native bridge. Returns the cleanup that frees every session it opened. */
+function serveNative(port: MessagePort, accelerated: boolean, onAccelerator: (name: string) => void): () => void {
+  const opened = new Set<number>()
+  let closed = false
+  const free = (id: number) => { void invoke('native_ai_free', { id }).catch(() => undefined) }
+  port.onmessage = async (event: MessageEvent<{ seq: number; op: string; bytes?: Uint8Array; id?: number; body?: Uint8Array; forceCpu?: boolean }>) => {
     const { seq, op } = event.data
     try {
       let result: unknown
       let transfer: Transferable[] = []
       if (op === 'load') {
-        const loaded = await invoke<{ id: number; inputs: string[]; outputs: string[]; accelerator: string }>('native_ai_load', event.data.bytes!)
+        const loaded = await invokeBinary<{ id: number; inputs: string[]; outputs: string[]; accelerator: string }>('native_ai_load', event.data.bytes!, { 'x-accelerated': accelerated && !event.data.forceCpu ? '1' : '0' })
+        if (closed) return free(loaded.id)
+        opened.add(loaded.id)
         onAccelerator(loaded.accelerator)
         result = loaded
       } else if (op === 'run') {
-        const out = await invoke<ArrayBuffer>('native_ai_run', event.data.body!, { headers: { 'x-session': String(event.data.id) } })
+        const out = await invokeBinary<ArrayBuffer>('native_ai_run', event.data.body!, { 'x-session': String(event.data.id) })
         result = out
         transfer = [out]
-      } else if (op === 'free') {
-        await invoke('native_ai_free', { id: event.data.id })
       }
       port.postMessage({ seq, ok: true, result }, transfer)
     } catch (error) {
       port.postMessage({ seq, ok: false, error: error instanceof Error ? error.message : String(error) })
     }
   }
+  return () => { closed = true; port.close(); opened.forEach(free) }
 }
 
 export const STEM_LABELS: Record<string, string> = { vocals: 'Vocais', drums: 'Bateria', bass: 'Baixo', other: 'Outros' }
@@ -142,7 +147,10 @@ async function separateInBrowser(file: File, format: StemFormat, speed: StemSpee
   if (signal?.aborted) throw abortError()
   const seconds = left.length / sampleRate
   const native = await nativeAi()
-  if (caps.platform === 'ios' && model === 'scnet-large') model = 'scnet'
+  if (!native && caps.platform === 'ios' && model === 'scnet-large') model = 'scnet'
+  const mobile = caps.platform === 'ios' || caps.platform === 'android'
+  // Computers use the accelerator by default; phones only when the person picks it.
+  const accelerated = accelerator === 'gpu' || (accelerator === 'auto' && !mobile)
   const limit = native ? 20 * 60 : browserLimitSeconds(caps.platform)
   if (seconds > limit) {
     throw new Error(`Esta faixa tem ${Math.ceil(seconds / 60)} min. Neste dispositivo, o motor de IA aceita até ${limit / 60} min por vez para não esgotar a memória. Corte a faixa ou use o Stemd no computador.`)
@@ -155,6 +163,7 @@ async function separateInBrowser(file: File, format: StemFormat, speed: StemSpee
   const worker = new Worker(new URL('./stems.worker.ts', import.meta.url), { type: 'module', name: 'audiox-stems' })
   let usedDevice: StemsWorkerRequest['device'] = device
   let nativeAccelerator = ''
+  let closeNative = () => {}
   const channel = native ? new MessageChannel() : null
   let lastFraction = 0.1
   // Phones slow down as they heat up, so estimate from the pace of the last few segments, not the first ones.
@@ -198,14 +207,14 @@ async function separateInBrowser(file: File, format: StemFormat, speed: StemSpee
         event.preventDefault()
         reject(new Error(event.message || 'Não foi possível iniciar o motor de IA neste navegador.'))
       }
-      if (channel) serveNative(channel.port1, name => { nativeAccelerator = name; onProgress(lastFraction, `Motor nativo ativo · ${name}`) })
-      onProgress(0.1, native ? `Carregando o modelo no motor nativo (${native.accelerator})…` : 'Carregando o modelo de IA…')
+      if (channel) closeNative = serveNative(channel.port1, accelerated, name => { nativeAccelerator = name; onProgress(lastFraction, `Motor nativo ativo · ${name}`) })
+      onProgress(0.1, native ? 'Carregando o modelo no motor nativo…' : 'Carregando o modelo de IA…')
       const request: StemsWorkerRequest = { type: 'run', left, right, sampleRate, device, step: speed === 'turbo' ? 0.75 : speed === 'fast' ? 0.5 : 0.25, model, partSeconds: caps.platform === 'desktop' ? 120 : caps.platform === 'ios' ? 30 : 45, nativePort: channel?.port2 }
       worker.postMessage(request, channel ? [left.buffer, right.buffer, channel.port2] : [left.buffer, right.buffer])
     })
   } finally {
-    channel?.port1.close()
     worker.terminate()
+    closeNative()
     void wakeLock?.release().catch(() => undefined)
   }
 
@@ -228,7 +237,7 @@ async function separateInBrowser(file: File, format: StemFormat, speed: StemSpee
   }
   onProgress(1, 'Concluído')
   const deviceLabel = nativeAccelerator ? `motor nativo (${nativeAccelerator})` : result.device === 'webgpu' || usedDevice === 'webgpu' ? 'GPU (WebGPU)' : 'processador (WebAssembly)'
-  return { engine: 'browser', detail: `Navegador · ${STEMS_MODELS[model].name.split(' · ')[0]} · ${deviceLabel}`, stems }
+  return { engine: 'browser', detail: `${nativeAccelerator ? 'App' : 'Navegador'} · ${STEMS_MODELS[model].name.split(' · ')[0]} · ${deviceLabel}`, stems }
 }
 
 /** Separates a local file into vocals, drums, bass and other. Audio never leaves the device. */

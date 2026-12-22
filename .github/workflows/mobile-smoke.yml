@@ -1,0 +1,99 @@
+# Installs the real app on a virtual Android phone and a virtual iPhone and separates a song inside it.
+name: Mobile smoke test
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ['src/**', 'src-tauri/**', 'package.json', 'vite.config.ts', '.github/workflows/mobile-smoke.yml']
+
+permissions:
+  contents: read
+
+env:
+  VITE_SELFTEST: '1'
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      NDK_VERSION: 27.2.12479018
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: 17 }
+      - name: Android SDK packages, NDK and hardware acceleration
+        run: |
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" --install "platforms;android-35" "build-tools;35.0.0" "ndk;$NDK_VERSION" > /dev/null
+          echo "NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: aarch64-linux-android }
+      - run: npm install
+      - run: npx tauri icon src-tauri/icons/app.svg
+      - run: npx tauri android init --ci
+      - name: Ship the C++ runtime
+        run: |
+          DEST=src-tauri/gen/android/app/src/main/jniLibs/arm64-v8a
+          mkdir -p "$DEST" && cp "$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" "$DEST/"
+      - run: npx tauri android build --apk --target aarch64
+      - name: Sign with a throwaway key
+        run: |
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          keytool -genkeypair -keystore t.jks -alias t -keyalg RSA -validity 30 -storepass smoketest -keypass smoketest -dname CN=t
+          "$BT/zipalign" -f -p 4 "$(find src-tauri/gen/android/app/build/outputs/apk -name '*release-unsigned.apk' | head -1)" a.apk
+          "$BT/apksigner" sign --ks t.jks --ks-pass pass:smoketest --out app.apk a.apk
+      - name: Run on a virtual phone
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          ram-size: 6144M
+          disk-size: 8G
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: bash scripts/smoke-android.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: smoke-android, path: smoke/ }
+
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: aarch64-apple-ios-sim }
+      - run: npm install
+      - run: npx tauri icon src-tauri/icons/app.svg
+      - run: npx tauri ios init --ci
+      - run: npm run build
+      - name: Build for the simulator
+        run: |
+          (cd src-tauri && cargo build --release --lib --target aarch64-apple-ios-sim --features tauri/custom-protocol)
+          mkdir -p src-tauri/gen/apple/Externals/arm64/release
+          cp src-tauri/target/aarch64-apple-ios-sim/release/libaudiox_lib.a src-tauri/gen/apple/Externals/arm64/release/libapp.a
+          PROJECT=$(ls -d src-tauri/gen/apple/*.xcodeproj | head -1)
+          python3 - "$PROJECT/project.pbxproj" <<'PY'
+          import re, sys
+          text = open(sys.argv[1]).read()
+          text, n = re.subn(r'shellScript = "(?:[^"\\]|\\.)*?tauri ios xcode-script(?:[^"\\]|\\.)*";', 'shellScript = "echo prebuilt";', text)
+          assert n >= 1
+          open(sys.argv[1], 'w').write(text)
+          PY
+          SCHEME=$(xcodebuild -list -project "$PROJECT" | awk '/Schemes:/{getline; gsub(/^ +/,""); print; exit}')
+          xcodebuild -quiet -project "$PROJECT" -scheme "$SCHEME" -configuration release -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath build/ios CODE_SIGNING_ALLOWED=NO \
+            OTHER_LDFLAGS='$(inherited) -framework CoreML -framework Accelerate -framework Foundation -lc++' ARCHS=arm64 ONLY_ACTIVE_ARCH=YES build
+      - name: Run on a virtual iPhone
+        run: bash scripts/smoke-ios.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: smoke-ios, path: smoke/ }

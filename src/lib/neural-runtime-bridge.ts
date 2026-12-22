@@ -3,6 +3,7 @@
 // ONNX Runtime engine (src-tauri/src/native_ai.rs); model loads and runs then go there instead of onnxruntime-web.
 // Pre- and post-processing (STFT, segmenting, overlap-add) stay in @audio/neural-separate, unchanged.
 import * as base from 'audiox-neural-runtime-base'
+import { readModelFile } from './model-store'
 
 type Tensor = { data: Float32Array | ArrayLike<number>; dims: number[]; type: string }
 type Reply = { seq: number; ok: boolean; result?: unknown; error?: string }
@@ -77,31 +78,49 @@ function decode(buffer: ArrayBuffer): Record<string, Tensor> {
 
 type Loaded = { id: number; inputs: string[]; outputs: string[]; accelerator: string }
 
-export async function load(model: string | Uint8Array | ArrayBuffer, opts: Record<string, unknown> = {}) {
-  if (!port) return base.load(model, opts)
-  const bytes = typeof model === 'string' ? await base.fetchModel(model, opts) : model instanceof Uint8Array ? model : new Uint8Array(model)
+type Session = {
+  inputs: Array<{ name: string }>
+  outputs: Array<{ name: string }>
+  backend: string
+  run(feeds: Record<string, Tensor>): Promise<Record<string, Tensor>>
+  free(): void
+}
+// A long track is separated in parts, and each part asks for the model again: keep the native session between them.
+// The main thread frees every session it opened when the separation ends (serveNative in stems-engine.ts).
+const sessions = new Map<string, Promise<Session | null>>()
+
+async function openNative(bytes: Uint8Array): Promise<Session | null> {
   let loaded: Loaded
   try {
     loaded = await call<Loaded>('load', { bytes: bytes.slice() })
   } catch {
-    // The native engine refused the model: keep going on the browser runtime rather than failing the separation.
-    return base.load(bytes, opts)
+    return null
   }
-  let freed = false
   return {
     inputs: loaded.inputs.map(name => ({ name })),
     outputs: loaded.outputs.map(name => ({ name })),
     backend: `native:${loaded.accelerator}`,
-    async run(feeds: Record<string, Tensor>) {
-      if (freed) throw new Error('neural-runtime: run() called after free()')
+    async run(feeds) {
       const body = encode(feeds)
-      const result = await call<ArrayBuffer>('run', { id: loaded.id, body }, [body.buffer])
-      return decode(result)
+      try {
+        return decode(await call<ArrayBuffer>('run', { id: loaded.id, body }))
+      } catch (error) {
+        if (loaded.accelerator === 'CPU') throw error
+        // The accelerator took the model but failed to run it: reopen on the CPU and repeat this segment there.
+        loaded = await call<Loaded>('load', { bytes: bytes.slice(), forceCpu: true })
+        return decode(await call<ArrayBuffer>('run', { id: loaded.id, body }))
+      }
     },
-    free() {
-      if (freed) return
-      freed = true
-      void call('free', { id: loaded.id }).catch(() => undefined)
-    }
+    free() { /* freed by the main thread at the end */ }
   }
+}
+
+export async function load(model: string | Uint8Array | ArrayBuffer, opts: Record<string, unknown> = {}) {
+  const stored = typeof model === 'string' && (port || typeof caches === 'undefined') ? await readModelFile(model).catch(() => null) : null
+  if (!port) return base.load(stored ?? model, opts)
+  const bytes = stored ?? (typeof model === 'string' ? await base.fetchModel(model, opts) : model instanceof Uint8Array ? model : new Uint8Array(model))
+  const key = typeof model === 'string' ? model : 'bytes'
+  if (!sessions.has(key)) sessions.set(key, openNative(bytes))
+  // If the native engine refuses the model, keep going on the browser runtime rather than failing the separation.
+  return (await sessions.get(key)) ?? base.load(bytes, opts)
 }
