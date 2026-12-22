@@ -63,23 +63,33 @@ jobs:
         with: { name: smoke-android, path: smoke/ }
 
   ios:
-    runs-on: macos-15
+    # The Apple-chip simulator runs the native engine, but those runners are often full. The Intel one has no native
+    # engine; it still checks the app, its storage, the fallback engine and the save dialog.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: macos-15, target: aarch64-apple-ios-sim, arch: arm64, native: '1' }
+          - { runner: macos-15-intel, target: x86_64-apple-ios, arch: x86_64, native: '0' }
+    runs-on: ${{ matrix.runner }}
+    env:
+      EXPECT_NATIVE: ${{ matrix.native }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - uses: dtolnay/rust-toolchain@stable
-        with: { targets: aarch64-apple-ios-sim }
+        with: { targets: '${{ matrix.target }}' }
       - run: npm install
       - run: npx tauri icon src-tauri/icons/app.svg
       - run: npx tauri ios init --ci
       - run: npm run build
       - name: Build for the simulator
         run: |
-          (cd src-tauri && cargo build --release --lib --target aarch64-apple-ios-sim --features tauri/custom-protocol)
-          mkdir -p src-tauri/gen/apple/Externals/arm64/release
-          cp src-tauri/target/aarch64-apple-ios-sim/release/libaudiox_lib.a src-tauri/gen/apple/Externals/arm64/release/libapp.a
+          (cd src-tauri && cargo build --release --lib --target ${{ matrix.target }} --features tauri/custom-protocol)
+          mkdir -p src-tauri/gen/apple/Externals/${{ matrix.arch }}/release
+          cp src-tauri/target/${{ matrix.target }}/release/libaudiox_lib.a src-tauri/gen/apple/Externals/${{ matrix.arch }}/release/libapp.a
           PROJECT=$(ls -d src-tauri/gen/apple/*.xcodeproj | head -1)
           python3 - "$PROJECT/project.pbxproj" <<'PY'
           import re, sys
@@ -91,9 +101,9 @@ jobs:
           SCHEME=$(xcodebuild -list -project "$PROJECT" | awk '/Schemes:/{getline; gsub(/^ +/,""); print; exit}')
           xcodebuild -quiet -project "$PROJECT" -scheme "$SCHEME" -configuration release -sdk iphonesimulator \
             -destination 'generic/platform=iOS Simulator' -derivedDataPath build/ios CODE_SIGNING_ALLOWED=NO \
-            OTHER_LDFLAGS='$(inherited) -framework CoreML -framework Accelerate -framework Foundation -lc++' ARCHS=arm64 ONLY_ACTIVE_ARCH=YES build
+            OTHER_LDFLAGS='$(inherited) -framework CoreML -framework Accelerate -framework Foundation -lc++' ARCHS=${{ matrix.arch }} ONLY_ACTIVE_ARCH=YES build
       - name: Run on a virtual iPhone
         run: bash scripts/smoke-ios.sh
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: smoke-ios, path: smoke/ }
+        with: { name: 'smoke-ios-${{ matrix.arch }}', path: smoke/ }

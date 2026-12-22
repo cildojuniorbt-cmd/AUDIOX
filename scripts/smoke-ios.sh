@@ -21,5 +21,5 @@ done
 xcrun simctl io "$DEVICE" screenshot smoke/end.png
 grep -av "AUDIOX-SELFTEST" smoke/console.txt | tail -20
 grep -q DONE_MAIN smoke/result.txt || exit 1
-grep 'RESULT auto wav' smoke/result.txt | grep -q 'motor nativo' || { echo "native engine was not used"; exit 1; }
+[ "${EXPECT_NATIVE:-1}" = 0 ] || grep 'RESULT auto wav' smoke/result.txt | grep -q 'motor nativo' || { echo "native engine was not used"; exit 1; }
 grep -q DONE_ALL smoke/result.txt || echo "::warning::accelerator (experimental) run did not finish"
