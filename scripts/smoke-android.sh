@@ -7,7 +7,7 @@ adb logcat -G 16M; adb logcat -c
 adb logcat -v time > smoke/logcat.txt &
 adb shell monkey -p com.nexusworks.audiox -c android.intent.category.LAUNCHER 1 > /dev/null
 shown=0; tapped=0
-for _ in $(seq 1 300); do
+for _ in $(seq 1 480); do
   sleep 5
   grep -a "AUDIOX-SELFTEST" smoke/logcat.txt | sed 's/.*AUDIOX-SELFTEST/>/' > smoke/result.txt
   total=$(wc -l < smoke/result.txt); [ "$total" -gt "$shown" ] && tail -n +$((shown + 1)) smoke/result.txt; shown=$total

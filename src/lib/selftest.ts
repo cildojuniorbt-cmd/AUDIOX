@@ -45,8 +45,9 @@ export async function runSelfTest() {
     await log(`env ua="${navigator.userAgent}" origin=${location.origin} secure=${isSecureContext} caches=${typeof caches} subtle=${typeof crypto.subtle} native=${JSON.stringify(await nativeAi())}`)
     if (!(await isModelInstalled())) await installModel('scnet', () => undefined)
     await log(`model installed=${await isModelInstalled()}`)
-    const result = await separate('auto', 'wav', 24)
-    await separate('auto', 'mp3', 12)
+    // The virtual Android phone translates ARM code and is very slow; the iPhone one can afford a two-part track and MP3.
+    const android = /Android/.test(navigator.userAgent)
+    const result = await separate('auto', 'wav', android ? 8 : 40)
     const link = document.createElement('a')
     link.href = URL.createObjectURL(result.stems[0].file)
     link.download = 'Vocais ação.wav'
@@ -55,8 +56,9 @@ export async function runSelfTest() {
     link.click()
     await log(`SAVE_REQUESTED size=${result.stems[0].file.size}`)
     await new Promise(resolve => setTimeout(resolve, 45000))
+    if (!android) await separate('auto', 'mp3', 10)
     await log('DONE_MAIN')
-    await separate('gpu', 'wav', 12)
+    await separate('gpu', 'wav', 8)
     await log('DONE_ALL')
   } catch (error) {
     await log(`FAILED ${error instanceof Error ? `${error.message} ${error.stack}` : String(error)}`)

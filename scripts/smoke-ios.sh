@@ -10,7 +10,7 @@ xcrun simctl install "$DEVICE" "$APP" || exit 1
 xcrun simctl launch --console "$DEVICE" com.nexusworks.audiox > smoke/console.txt 2>&1 &
 LAUNCH=$!
 shown=0; shot=0
-for _ in $(seq 1 240); do
+for _ in $(seq 1 480); do
   sleep 5
   grep -a "AUDIOX-SELFTEST" smoke/console.txt | sed 's/.*AUDIOX-SELFTEST/>/' > smoke/result.txt
   total=$(wc -l < smoke/result.txt); [ "$total" -gt "$shown" ] && tail -n +$((shown + 1)) smoke/result.txt; shown=$total
