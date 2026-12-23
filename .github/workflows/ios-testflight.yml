@@ -101,6 +101,10 @@ jobs:
           /usr/libexec/PlistBuddy -c "Add :ITSAppUsesNonExemptEncryption bool false" "$PL" 2>/dev/null || \
             /usr/libexec/PlistBuddy -c "Set :ITSAppUsesNonExemptEncryption false" "$PL"
           /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$PL"
+          # o Info.plist do próprio .xcarchive também guarda a versão; a Apple confere os dois
+          AR="$RUNNER_TEMP/AUDIOX.xcarchive/Info.plist"
+          /usr/libexec/PlistBuddy -c "Set :ApplicationProperties:CFBundleVersion $NUM" "$AR"
+          /usr/libexec/PlistBuddy -c "Set :ApplicationProperties:CFBundleShortVersionString $VERSION" "$AR"
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           echo "BUILD_NUM=$NUM" >> "$GITHUB_ENV"
       - name: Enviar para o TestFlight
