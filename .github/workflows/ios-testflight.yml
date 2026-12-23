@@ -39,7 +39,17 @@ jobs:
           fi
           mkdir -p "$RUNNER_TEMP/asc"
           KP="$RUNNER_TEMP/asc/AuthKey_$ASC_KEY_ID.p8"
-          printf '%s\n' "$ASC_PRIVATE_KEY" > "$KP"
+          # refaz o arquivo no formato certo (tira quebras do Windows, espaços e linhas soltas da colagem)
+          KP="$KP" python3 - <<'PY'
+          import os, re
+          k = os.environ["ASC_PRIVATE_KEY"]
+          b = re.sub(r"-----[^-]*-----", "", k)
+          b = re.sub(r"[^A-Za-z0-9+/=]", "", b)
+          pem = "-----BEGIN PRIVATE KEY-----\n" + "\n".join(b[i:i+64] for i in range(0, len(b), 64)) + "\n-----END PRIVATE KEY-----\n"
+          open(os.environ["KP"], "w").write(pem)
+          print("chave com %d caracteres (esperado perto de 200)" % len(b))
+          PY
+          openssl pkey -in "$KP" -noout && echo "chave válida" || { echo "::error title=Chave inválida::O segredo ASC_PRIVATE_KEY não é uma chave .p8 válida."; exit 1; }
           echo "ASC_KEY_PATH=$KP" >> "$GITHUB_ENV"
       - uses: actions/setup-node@v4
         with:
